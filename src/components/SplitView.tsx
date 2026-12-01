@@ -9,6 +9,7 @@ interface Props {
   settings: Settings;
   onChange: (value: string) => void;
   onNotify: (message: string) => void;
+  onResizeImage?: (src: string, width: number) => void;
 }
 
 /** 源码 + 预览双栏：两栏各自可滚，滚动按比例互相跟随 */
@@ -88,7 +89,13 @@ export default function SplitView(props: Props) {
       </div>
       <div class="split-divider" />
       <div class="split-pane split-preview">
-        <Preview content={props.content} settings={props.settings} readonly={false} onNotify={props.onNotify} />
+        <Preview
+          content={props.content}
+          settings={props.settings}
+          readonly={false}
+          onNotify={props.onNotify}
+          onResizeImage={props.onResizeImage}
+        />
       </div>
     </div>
   );

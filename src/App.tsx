@@ -20,6 +20,7 @@ import SplitView from "./components/SplitView";
 import { api, type CacheEntry, type OpenedDoc } from "./lib/ipc";
 import { bridge } from "./lib/bridge";
 import { extractOutline, type OutlineItem } from "./lib/outline";
+import { rewriteImageWidth } from "./lib/markdownImages";
 import {
   buildPackItems,
   baseName,
@@ -284,7 +285,11 @@ export default function App() {
     if (!target || saveAs) {
       const picked = await saveDialog({
         title: "保存文档",
-        defaultPath: tab.path ?? (tab.kind === "textpack" ? "未命名.textpack" : "未命名.md"),
+        defaultPath:
+          tab.path ??
+          (tab.kind === "textpack" || collectCacheNames(tab.content).length > 0
+            ? "未命名.textpack"
+            : "未命名.md"),
         filters: [
           { name: "Markdown", extensions: ["md"] },
           { name: "TextPack", extensions: ["textpack"] },
@@ -302,11 +307,32 @@ export default function App() {
   async function saveTab(id: string, saveAs = false): Promise<boolean> {
     const tab = state.tabs.find((item) => item.id === id);
     if (!tab) return false;
-    const target = await pickSaveTarget(tab, saveAs);
+    let target = await pickSaveTarget(tab, saveAs);
     if (!target) return false;
 
-    const kind = /\.textpack$/i.test(target) ? "textpack" : "md";
+    let kind: "md" | "textpack" = /\.textpack$/i.test(target) ? "textpack" : "md";
     const content = tab.content;
+
+    // 引用了本地图片/附件时，纯 md 带不走资源，统一收进 textpack
+    if (kind === "md") {
+      const assets = collectCacheNames(content).length;
+      if (assets > 0) {
+        const choice = await ask(
+          "保存为 TextPack",
+          `${baseName(target)} 引用了 ${assets} 个本地图片/附件。纯 .md 只写文本，换台机器图片会丢；TextPack 会把资源一起打包。`,
+          [
+            { label: "保存为 .textpack", value: "pack" },
+            { label: "仍然只存 .md", value: "md" },
+            { label: "取消", value: "cancel" },
+          ],
+        );
+        if (choice === "cancel") return false;
+        if (choice === "pack") {
+          target = target.replace(/\.md$/i, "") + ".textpack";
+          kind = "textpack";
+        }
+      }
+    }
     setSaving(true);
     try {
       if (kind === "md") {
@@ -403,13 +429,15 @@ export default function App() {
 
   function replaceRemote(content: string, url: string, replacement: string): string {
     const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // markdown 图片：![alt](url) —— 只换 URL，保留 alt
     let next = content.replace(
-      new RegExp(`\\](\\s*<?)${escaped}(>?\\s*\\))`, "g"),
-      (_match, open: string, close: string) => `](${open}${replacement}${close}`,
+      new RegExp(`!\\[[^\\]]*\\]\\(\\s*<?${escaped}>?\\s*\\)`, "g"),
+      (match) => match.replace(url, replacement),
     );
+    // HTML 图片：<img … src="url" …>
     next = next.replace(
-      new RegExp(`(src=["'])${escaped}(["'])`, "g"),
-      (_match, open: string, close: string) => `${open}${replacement}${close}`,
+      new RegExp(`<img[^>]*\\bsrc=["']${escaped}["'][^>]*>`, "gi"),
+      (match) => match.replace(url, replacement),
     );
     return next;
   }
@@ -432,9 +460,8 @@ export default function App() {
         const entry = await api.fetchRemoteImage(url);
         const index = state.tabs.findIndex((item) => item.id === tabId);
         if (index < 0) return;
-        setState("tabs", index, "content", (previous: string) =>
-          replaceRemote(previous, url, `tp-cache://${entry.name}`),
-        );
+        const latest = state.tabs[index]?.content ?? tab.content;
+        setState("tabs", index, "content", replaceRemote(latest, url, `tp-cache://${entry.name}`));
         setState("tabs", index, "names", entry.name, `remote.${entry.ext}`);
         remoteSeen.set(url, "done");
         lastEdit.set(tabId, Date.now());
@@ -494,6 +521,30 @@ export default function App() {
       appendImageMarkup(index, entry, file.name || `paste.${entry.ext}`);
     } catch (err) {
       notify(`插入图片失败：${String(err)}`);
+    }
+  }
+
+  /** 从 data URL / 网络地址取图：先落盘进全局缓存，再插到光标处 */
+  async function insertImageFromSource(src: string) {
+    let index = state.tabs.findIndex((tab) => tab.id === state.activeId);
+    if (index < 0) {
+      newTab();
+      index = state.tabs.findIndex((tab) => tab.id === state.activeId);
+    }
+    if (index < 0) return;
+    try {
+      if (src.startsWith("data:")) {
+        const mime = /^data:([^;,]+)/.exec(src)?.[1] ?? "image/png";
+        const ext = mime.split("/")[1] || "png";
+        const base64 = src.slice(src.indexOf(",") + 1);
+        const entry = await api.storeImageBase64(base64, ext === "jpeg" ? "jpg" : ext);
+        appendImageMarkup(index, entry, `粘贴图片.${entry.ext}`);
+      } else {
+        const entry = await api.fetchRemoteImage(src);
+        appendImageMarkup(index, entry, `网络图片.${entry.ext}`);
+      }
+    } catch (err) {
+      notify(`图片未能落盘：${String(err)}`);
     }
   }
 
@@ -625,17 +676,49 @@ export default function App() {
 
     // 粘贴位图（截图等）走窗口级兜底，编辑器内的粘贴由 CodeMirror 处理
     const onPaste = (event: ClipboardEvent) => {
-      const files = event.clipboardData?.files;
-      if (!files || files.length === 0) return;
-      const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
-      if (images.length === 0) return;
+      const data = event.clipboardData;
+      if (!data) return;
+
+      // 1) 剪贴板里直接是图片文件（截图、浏览器里右键复制图片）
+      const files = data.files;
+      const images = files && files.length > 0
+        ? Array.from(files).filter((file) => file.type.startsWith("image/"))
+        : [];
+      if (images.length > 0) {
+        event.preventDefault();
+        for (const file of images) void insertImageFromFile(file);
+        return;
+      }
+
+      // 2) 从网页复制来的图片：没有文字、只有 HTML，里面的图先落盘到缓存
       const target = event.target as HTMLElement | null;
-      if (target && target.closest(".cm-host")) return;
+      if (!target || !target.closest(".cm-host, .rich-scroll")) return;
+      const html = data.getData("text/html");
+      const text = data.getData("text/plain").trim();
+
+      // 3) 往编辑模式里粘贴一段 markdown 图片语法：按图片处理，而不是当纯文本转义掉
+      if (target.closest(".rich-scroll") && !html) {
+        const mdImage = /^!\[[^\]]*\]\(\s*<?(data:[^)]+|https?:[^)]+|tp-cache:\/\/[^)]+)>?\s*\)$/.exec(text);
+        if (mdImage) {
+          event.preventDefault();
+          const src = mdImage[1];
+          if (src.startsWith("data:") || /^https?:/i.test(src)) {
+            void insertImageFromSource(src);
+          } else {
+            richEditor()?.insertMarkdown(text);
+          }
+          return;
+        }
+      }
+
+      if (!html || text.length > 0) return;
+      const matched = /<img[^>]+src=["'](data:[^"']+|https?:[^"']+)["']/i.exec(html);
+      if (!matched) return;
       event.preventDefault();
-      for (const file of images) void insertImageFromFile(file);
+      void insertImageFromSource(matched[1]);
     };
-    window.addEventListener("paste", onPaste);
-    cleanups.push(() => window.removeEventListener("paste", onPaste));
+    window.addEventListener("paste", onPaste, true);
+    cleanups.push(() => window.removeEventListener("paste", onPaste, true));
   });
 
   onCleanup(() => {
@@ -919,6 +1002,13 @@ export default function App() {
     }
   }
 
+  function resizeImage(tabId: string, src: string, width: number) {
+    const index = state.tabs.findIndex((item) => item.id === tabId);
+    if (index < 0) return;
+    setState("tabs", index, "content", (content: string) => rewriteImageWidth(content, src, width));
+    lastEdit.set(tabId, Date.now());
+  }
+
   function setView(view: ViewMode) {
     const tab = active();
     if (!tab) return;
@@ -1030,6 +1120,7 @@ export default function App() {
                     settings={state.settings}
                     onChange={(value) => handleContent(tab().id, value)}
                     onNotify={notify}
+                    onResizeImage={(src, width) => resizeImage(tab().id, src, width)}
                   />
                 </Show>
                 <Show when={tab().view === "rich"}>

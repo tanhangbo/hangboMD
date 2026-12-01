@@ -2,6 +2,7 @@ import { createEffect, onCleanup, onMount } from "solid-js";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/ipc";
 import { cacheUrl } from "../lib/cache";
+import { attachImageTools } from "../lib/imageTools";
 import { renderMarkdown } from "../lib/markdown";
 import { slugify } from "../lib/outline";
 import { attachmentCacheName } from "../lib/textpack";
@@ -13,6 +14,7 @@ interface Props {
   settings: Settings;
   readonly: boolean;
   onNotify: (message: string) => void;
+  onResizeImage?: (src: string, width: number) => void;
 }
 
 function failedImage(reason: string): HTMLElement {
@@ -44,6 +46,7 @@ export default function Preview(props: Props) {
           try {
             const url = await cacheUrl(name);
             if (myToken !== token) return;
+            img.dataset.tpSrc = src;
             img.src = url;
           } catch {
             if (myToken === token) markFailed(img, `缓存缺少 ${name}`);
@@ -128,7 +131,16 @@ export default function Preview(props: Props) {
     }, 120);
   });
 
+  let detachImages: (() => void) | null = null;
+
   onMount(() => {
+    detachImages = attachImageTools(bodyEl, {
+      onResize: (src, width) => {
+        if (props.readonly) return;
+        props.onResizeImage?.(src, width);
+      },
+      resolvePath: (name) => api.cachePath(name).catch(() => null),
+    });
     bridge.jumpToHeading = (text: string) => {
       const id = slugify(text);
       const target = bodyEl.querySelector(`#${CSS.escape(id)}`);
@@ -139,6 +151,8 @@ export default function Preview(props: Props) {
 
   onCleanup(() => {
     window.clearTimeout(timer);
+    detachImages?.();
+    detachImages = null;
   });
 
   return (

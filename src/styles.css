@@ -2373,3 +2373,39 @@ body {
   padding: 18px 22px 40vh;
   font-size: 15px;
 }
+
+/* ── 图片信息气泡（点击图片显示真实路径） ─────────────────────── */
+
+.img-info-bubble {
+  position: fixed;
+  z-index: 70;
+  max-width: 460px;
+  padding: 5px 7px 6px;
+  background: #ffffe1;
+  border: 1px solid #8e8f8a;
+  box-shadow: 1px 1px 0 rgba(0, 0, 0, 0.18);
+  color: #1a1a1a;
+  font-family: "Microsoft YaHei UI", "Noto Sans CJK SC", "Segoe UI", sans-serif;
+  font-size: 11px;
+  line-height: 1.45;
+  pointer-events: none;
+}
+
+.img-info-title {
+  font-weight: 700;
+  margin-bottom: 2px;
+}
+
+.img-info-line {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  color: #333;
+  overflow-wrap: anywhere;
+}
+
+.img-info-path {
+  margin-top: 2px;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 10px;
+  color: #666;
+  overflow-wrap: anywhere;
+}

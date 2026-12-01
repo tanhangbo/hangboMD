@@ -51,6 +51,19 @@ pub fn root(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// 单个缓存文件的绝对路径（给界面显示"图片真实位置"用）
+pub fn path_of(app: &tauri::AppHandle, name: &str) -> Result<String, String> {
+    if name.is_empty()
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains("..")
+    {
+        return Err("bad cache name".into());
+    }
+    let path = root(app)?.join(name);
+    Ok(path.to_string_lossy().to_string())
+}
+
 pub fn new_uuid() -> String {
     uuid::Uuid::new_v4().to_string()
 }

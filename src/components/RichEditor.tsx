@@ -24,6 +24,8 @@ import { liftListItem, sinkListItem, wrapInList } from "@milkdown/kit/prose/sche
 import { redo, undo } from "@milkdown/kit/prose/history";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { cacheUrl } from "../lib/cache";
+import { attachImageTools } from "../lib/imageTools";
+import { api } from "../lib/ipc";
 import { normalizeMarkdown } from "../lib/markdownFormat";
 import { registerRichEditor } from "../lib/richBridge";
 import type { Settings } from "../stores/app";
@@ -66,6 +68,7 @@ export default function RichEditor(props: Props) {
   let lastEmitted = props.content;
   let emitTimer = 0;
   let observer: MutationObserver | null = null;
+  let detachImageTools: (() => void) | null = null;
 
   const emit = (raw: string) => {
     const markdown = normalizeMarkdown(raw);
@@ -195,6 +198,48 @@ export default function RichEditor(props: Props) {
     focus: () => {
       editor?.action((ctx) => ctx.get(editorViewCtx).focus());
     },
+    resizeImage: (src: string, width: number) => {
+      if (!editor) return;
+      const w = Math.round(width);
+      editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const schema = view.state.schema;
+        const hit: { pos: number; node: any }[] = [];
+        view.state.doc.descendants((node, pos) => {
+          if (hit.length > 0) return false;
+          if (node.type.name === "image" && node.attrs.src === src) {
+            hit.push({ pos, node });
+            return false;
+          }
+          if (node.type.name === "html" && String(node.attrs.value ?? "").includes(src)) {
+            hit.push({ pos, node });
+            return false;
+          }
+          return true;
+        });
+        const found = hit[0];
+        if (!found) return;
+        const tr = view.state.tr;
+        if (found.node.type.name === "image") {
+          const alt = String(found.node.attrs.alt ?? "").replace(/"/g, "&quot;");
+          const value = `<img src="${src}"${alt ? ` alt="${alt}"` : ""} width="${w}">`;
+          tr.replaceWith(found.pos, found.pos + found.node.nodeSize, schema.nodes.html.create({ value }));
+        } else {
+          let value = String(found.node.attrs.value ?? "");
+          if (/\bwidth\s*=\s*"[^"]*"/.test(value)) {
+            value = value.replace(/\bwidth\s*=\s*"[^"]*"/, `width="${w}"`);
+          } else if (/\bwidth\s*=\s*'[^']*'/.test(value)) {
+            value = value.replace(/\bwidth\s*=\s*'[^']*'/, `width="${w}"`);
+          } else {
+            value = value.replace(/\s*\/?>$/, ` width="${w}">`);
+          }
+          tr.setNodeMarkup(found.pos, undefined, { value });
+        }
+        view.dispatch(tr);
+      });
+      window.setTimeout(() => void hydrateImages(hostEl), 80);
+      scheduleEmit();
+    },
     jumpToHeading: (text: string) => {
       if (!editor) return;
       editor.action((ctx) => {
@@ -286,12 +331,19 @@ export default function RichEditor(props: Props) {
       });
       void hydrateImages(hostEl);
 
+      detachImageTools = attachImageTools(hostEl, {
+        onResize: (src, width) => handle.resizeImage(src, width),
+        resolvePath: (name) => api.cachePath(name).catch(() => null),
+      });
+
       observer = new MutationObserver(() => {
         void hydrateImages(hostEl);
       });
       observer.observe(hostEl, { childList: true, subtree: true, attributeFilter: ["src"] });
 
       onCleanup(() => {
+        detachImageTools?.();
+        detachImageTools = null;
         observer?.disconnect();
         unregister();
         flush();

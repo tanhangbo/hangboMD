@@ -262,6 +262,11 @@ fn unwatch_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn cache_path(app: tauri::AppHandle, name: String) -> Result<String, String> {
+    cache::path_of(&app, &name)
+}
+
+#[tauri::command]
 fn app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).ok();
@@ -295,6 +300,7 @@ pub fn run() {
             watch_file,
             unwatch_file,
             app_data_dir,
+            cache_path,
             import_attachment
         ])
         .run(tauri::generate_context!())

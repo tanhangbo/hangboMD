@@ -65,6 +65,7 @@ export const api = {
   fetchRemoteImage: (url: string) => invoke<CacheEntry>("fetch_remote_image", { url }),
   cacheRead: (name: string) => invoke<CacheData>("cache_read", { name }),
   cacheList: () => invoke<CacheItem[]>("cache_list"),
+  cachePath: (name: string) => invoke<string>("cache_path", { name }),
   publishRefs: (doc: string, names: string[]) => invoke<void>("publish_doc_refs", { doc, names }),
   cleanOrphans: () => invoke<CleanResult>("cache_clean_orphans"),
   cacheExport: (name: string, target: string) => invoke<void>("cache_export", { name, target }),
