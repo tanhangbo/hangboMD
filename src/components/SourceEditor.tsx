@@ -1,0 +1,458 @@
+import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
+import { Compartment, EditorState, Extension } from "@codemirror/state";
+import {
+  EditorView,
+  drawSelection,
+  dropCursor,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  hoverTooltip,
+  keymap,
+  lineNumbers,
+  placeholder,
+} from "@codemirror/view";
+import {
+  defaultKeymap,
+  history,
+  historyKeymap,
+  indentLess,
+  indentMore,
+  indentWithTab,
+  redo as historyRedo,
+  undo as historyUndo,
+} from "@codemirror/commands";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { tags as t } from "@lezer/highlight";
+import { SearchCursor } from "@codemirror/search";
+import { searchHighlight, setSearchMatches, type MatchRange } from "../editor/search";
+import { bridge } from "../lib/bridge";
+
+interface Props {
+  tabId: string;
+  content: string;
+  fontFamily: string;
+  fontSize: number;
+  lineHeight: number;
+  onChange: (value: string) => void;
+}
+
+const markdownHighlight = HighlightStyle.define([
+  { tag: t.heading1, color: "#17458f", fontWeight: "700", fontSize: "1.18em" },
+  { tag: t.heading2, color: "#17458f", fontWeight: "700", fontSize: "1.08em" },
+  { tag: t.heading3, color: "#24548f", fontWeight: "640" },
+  { tag: [t.heading4, t.heading5, t.heading6], color: "#3d5a80", fontWeight: "600" },
+  { tag: t.strong, color: "#1b1f27", fontWeight: "700" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strikethrough, textDecoration: "line-through", color: "#8a93a3" },
+  { tag: t.link, color: "#2f6bd8", textDecoration: "underline" },
+  { tag: t.url, color: "#7b8496" },
+  { tag: t.monospace, color: "#9a4d16" },
+  { tag: t.meta, color: "#a7afbe" },
+  { tag: t.comment, color: "#8a93a3", fontStyle: "italic" },
+]);
+
+function fontTheme(family: string, size: number, line: number): Extension {
+  return EditorView.theme({
+    "&": { height: "100%", backgroundColor: "transparent" },
+    ".cm-scroller": {
+      fontFamily: family,
+      fontSize: `${Math.round(size)}px`,
+      lineHeight: String(line),
+    },
+    ".cm-content": { padding: "16px 0 40vh 0" },
+    ".cm-gutters": {
+      backgroundColor: "transparent",
+      border: "none",
+      color: "#b3b9c6",
+    },
+    ".cm-activeLine": { backgroundColor: "rgba(90, 130, 220, 0.045)" },
+    ".cm-activeLineGutter": { backgroundColor: "transparent" },
+    ".cm-selectionBackground, ::selection": { backgroundColor: "#dbe6ff !important" },
+  });
+}
+
+/** 悬停在 tp-cache / tp-attach 链接上的提示 */
+const protocolTooltip = hoverTooltip((view, pos) => {
+  const line = view.state.doc.lineAt(pos);
+  const re = /tp-(cache|attach):\/\/[^\s)\]]+/g;
+  let match: RegExpExecArray | null = null;
+  let found: RegExpExecArray | null = null;
+  while ((match = re.exec(line.text))) {
+    const start = line.from + match.index;
+    const end = start + match[0].length;
+    if (pos >= start && pos <= end) found = match;
+  }
+  if (!found) return null;
+  const kind = found[1];
+  const start = line.from + found.index;
+  return {
+    pos: start,
+    end: start + found[0].length,
+    above: true,
+    create() {
+      const dom = document.createElement("div");
+      dom.className = "tp-tooltip";
+      dom.textContent =
+        kind === "cache"
+          ? "该图片存放在 hangboMD 全局缓存，外部打开此 md 无法显示"
+          : "该附件存放在 hangboMD 全局缓存，外部打开此 md 无法下载";
+      return { dom };
+    },
+  };
+});
+
+export default function SourceEditor(props: Props) {
+  let host!: HTMLDivElement;
+  let view: EditorView | null = null;
+  let inputRef: HTMLInputElement | undefined;
+
+  const [showSearch, setShowSearch] = createSignal(false);
+  const [query, setQuery] = createSignal("");
+  const [count, setCount] = createSignal(0);
+  const [hitIndex, setHitIndex] = createSignal(0);
+
+  let matches: MatchRange[] = [];
+  let searchTimer: number | undefined;
+  const fontCompartment = new Compartment();
+
+  function recompute(): number {
+    matches = [];
+    const doc = view?.state.doc;
+    const q = query();
+    if (doc && q.length > 0) {
+      try {
+        for (const range of new SearchCursor(doc, q, 0, doc.length, (s) => s.toLowerCase())) {
+          matches.push({ from: range.from, to: range.to });
+          if (matches.length > 5000) break;
+        }
+      } catch {
+        matches = [];
+      }
+    }
+    setCount(matches.length);
+    setHitIndex(0);
+    view?.dispatch({ effects: setSearchMatches.of(matches) });
+    return matches.length;
+  }
+
+  function step(direction: 1 | -1) {
+    if (!view || matches.length === 0) return;
+    const selection = view.state.selection.main;
+    let index = -1;
+
+    if (direction > 0) {
+      index = matches.findIndex((m) => m.from > selection.to);
+      if (index < 0) index = 0;
+    } else {
+      for (let i = matches.length - 1; i >= 0; i -= 1) {
+        if (matches[i].to < selection.from) {
+          index = i;
+          break;
+        }
+      }
+      if (index < 0) index = matches.length - 1;
+    }
+
+    const target = matches[index];
+    view.dispatch({
+      selection: { anchor: target.from, head: target.to },
+      scrollIntoView: true,
+    });
+    setHitIndex(index + 1);
+  }
+
+  function openSearch() {
+    setShowSearch(true);
+    queueMicrotask(() => {
+      inputRef?.focus();
+      inputRef?.select();
+    });
+    if (query()) recompute();
+  }
+
+  function closeSearch() {
+    setShowSearch(false);
+    matches = [];
+    setCount(0);
+    setHitIndex(0);
+    view?.dispatch({ effects: setSearchMatches.of([]) });
+    view?.focus();
+  }
+
+  function wrapSelection(before: string, after = before) {
+    if (!view) return;
+    const selection = view.state.selection.main;
+    const inner = view.state.sliceDoc(selection.from, selection.to);
+    view.dispatch({
+      changes: { from: selection.from, to: selection.to, insert: before + inner + after },
+      selection:
+        selection.from === selection.to
+          ? { anchor: selection.from + before.length }
+          : { anchor: selection.from + before.length, head: selection.to + before.length },
+      scrollIntoView: true,
+    });
+    view.focus();
+  }
+
+  function applyLinePrefix(prefix: string) {
+    if (!view) return;
+    const doc = view.state.doc;
+    const selection = view.state.selection.main;
+    const first = doc.lineAt(selection.from).number;
+    const last = doc.lineAt(selection.to).number;
+    const kinds: Record<string, RegExp> = {
+      "# ": /^#\s+/,
+      "## ": /^#{1,6}\s+/,
+      "> ": /^>\s+/,
+      "- ": /^[-*+]\s+/,
+      "1. ": /^\d+\.\s+/,
+    };
+    // 标题用统一种类判断，列表/引用按种类判断
+    const test = kinds[prefix] ?? new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
+    const lines = [];
+    for (let number = first; number <= last; number += 1) lines.push(doc.line(number));
+    const allPrefixed = lines.every((line) => test.test(line.text));
+    const changes = lines.map((line) => {
+      const stripped =
+        prefix === "# "
+          ? line.text.replace(/^#{1,6}\s+/, "")
+          : line.text.replace(kinds[prefix] ?? test, "");
+      return {
+        from: line.from,
+        to: line.to,
+        insert: allPrefixed ? stripped : prefix + stripped,
+      };
+    });
+    view.dispatch({
+      changes,
+      selection: { anchor: view.state.selection.main.anchor, head: view.state.selection.main.head },
+    });
+    view.focus();
+  }
+
+  function insertBlock(text: string) {
+    if (!view) return;
+    const doc = view.state.doc;
+    const selection = view.state.selection.main;
+    const line = doc.lineAt(selection.from);
+    let lead = "";
+    if (selection.from !== line.from && line.text.trim() !== "") lead = "\n\n";
+    else if (line.text.trim() !== "") lead = "\n";
+    const body = lead + text.replace(/\n+$/, "") + "\n";
+    view.dispatch({
+      changes: { from: selection.from, to: selection.to, insert: body },
+      selection: { anchor: selection.from + body.length },
+      scrollIntoView: true,
+    });
+    view.focus();
+  }
+
+  function buildEditor() {
+    const initial = untrack(() => props.content);
+    view?.destroy();
+    view = new EditorView({
+      parent: host,
+      state: EditorState.create({
+        doc: initial,
+        extensions: [
+          lineNumbers(),
+          highlightActiveLine(),
+          highlightActiveLineGutter(),
+          drawSelection(),
+          dropCursor(),
+          history(),
+          EditorView.lineWrapping,
+          markdown({ base: markdownLanguage }),
+          syntaxHighlighting(markdownHighlight),
+          searchHighlight,
+          protocolTooltip,
+          fontCompartment.of(
+            fontTheme(
+              untrack(() => props.fontFamily),
+              untrack(() => props.fontSize),
+              untrack(() => props.lineHeight),
+            ),
+          ),
+          placeholder("开始写作…"),
+          keymap.of([
+            ...defaultKeymap,
+            ...historyKeymap,
+            indentWithTab,
+            {
+              key: "Mod-b",
+              run: () => {
+                wrapSelection("**", "**");
+                return true;
+              },
+            },
+            {
+              key: "Mod-i",
+              run: () => {
+                wrapSelection("*", "*");
+                return true;
+              },
+            },
+            {
+              key: "Mod-f",
+              run: () => {
+                openSearch();
+                return true;
+              },
+            },
+            {
+              key: "Escape",
+              run: () => {
+                if (showSearch()) {
+                  closeSearch();
+                  return true;
+                }
+                return false;
+              },
+            },
+          ]),
+          EditorView.updateListener.of((update) => {
+            if (!update.docChanged) return;
+            const value = update.state.doc.toString();
+            props.onChange(value);
+            if (query()) {
+              window.clearTimeout(searchTimer);
+              searchTimer = window.setTimeout(() => recompute(), 200);
+            }
+          }),
+        ],
+      }),
+    });
+
+    bridge.insertText = (text: string) => {
+      if (!view) return;
+      const selection = view.state.selection.main;
+      view.dispatch({
+        changes: { from: selection.from, to: selection.to, insert: text },
+        selection: { anchor: selection.from + text.length },
+        scrollIntoView: true,
+      });
+      view.focus();
+    };
+    bridge.wrapSelection = wrapSelection;
+    bridge.linePrefix = applyLinePrefix;
+    bridge.insertBlock = insertBlock;
+    bridge.undo = () => {
+      if (view) historyUndo(view);
+    };
+    bridge.redo = () => {
+      if (view) historyRedo(view);
+    };
+    bridge.selectAll = () => {
+      if (!view) return;
+      view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+      view.focus();
+    };
+    bridge.selectedText = () => {
+      if (!view) return "";
+      const selection = view.state.selection.main;
+      return view.state.sliceDoc(selection.from, selection.to);
+    };
+    bridge.replaceSelection = (text: string) => {
+      if (!view) return;
+      const selection = view.state.selection.main;
+      view.dispatch({
+        changes: { from: selection.from, to: selection.to, insert: text },
+        selection: { anchor: selection.from + text.length },
+      });
+    };
+    bridge.indent = () => {
+      if (view) indentMore(view);
+    };
+    bridge.outdent = () => {
+      if (view) indentLess(view);
+    };
+    bridge.focus = () => view?.focus();
+    bridge.openSearch = openSearch;
+    bridge.jumpToLine = (line: number) => {
+      if (!view) return;
+      const doc = view.state.doc;
+      const lineNumber = Math.min(Math.max(1, line + 1), doc.lines);
+      const lineInfo = doc.line(lineNumber);
+      view.dispatch({ selection: { anchor: lineInfo.from }, scrollIntoView: true });
+      view.focus();
+    };
+  }
+
+  // 切换 tab 时重建编辑器（单实例，够轻量）
+  createEffect(() => {
+    props.tabId;
+    buildEditor();
+  });
+
+  // 外部（如批量替换网络图片链接）改写内容时同步进来
+  createEffect(() => {
+    const content = props.content;
+    if (!view) return;
+    if (view.state.doc.toString() === content) return;
+    const selection = view.state.selection.main;
+    const anchor = Math.min(selection.anchor, content.length);
+    const head = Math.min(selection.head, content.length);
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: content },
+      selection: { anchor, head },
+    });
+  });
+
+  // 字号/行高变化即时应用
+  createEffect(() => {
+    const family = props.fontFamily;
+    const size = props.fontSize;
+    const line = props.lineHeight;
+    if (!view) return;
+    view.dispatch({
+      effects: fontCompartment.reconfigure(fontTheme(family, size, line)),
+    });
+  });
+
+  onCleanup(() => {
+    window.clearTimeout(searchTimer);
+    view?.destroy();
+    view = null;
+  });
+
+  return (
+    <div class="source-wrap">
+      <Show when={showSearch()}>
+        <div class="searchbar">
+          <input
+            ref={inputRef}
+            class="search-input"
+            value={query()}
+            placeholder="在当前文档中查找"
+            onInput={(event) => {
+              setQuery(event.currentTarget.value);
+              recompute();
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault();
+                if (count() === 0) recompute();
+                step(event.shiftKey ? -1 : 1);
+              } else if (event.key === "Escape") {
+                event.preventDefault();
+                closeSearch();
+              }
+            }}
+          />
+          <span class="search-count">{count() === 0 ? "0/0" : `${hitIndex() + 1}/${count()}`}</span>
+          <button class="icon-btn" title="上一个 (Shift+Enter)" onClick={() => step(-1)}>
+            ↑
+          </button>
+          <button class="icon-btn" title="下一个 (Enter)" onClick={() => step(1)}>
+            ↓
+          </button>
+          <button class="icon-btn" title="关闭 (Esc)" onClick={closeSearch}>
+            ✕
+          </button>
+        </div>
+      </Show>
+      <div class="cm-host" ref={host} />
+    </div>
+  );
+}

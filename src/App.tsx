@@ -1,0 +1,1012 @@
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { createStore } from "solid-js/store";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { listen } from "@tauri-apps/api/event";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+
+import Sidebar from "./components/Sidebar";
+import TabBar from "./components/TabBar";
+import SourceEditor from "./components/SourceEditor";
+import Preview from "./components/Preview";
+import Modal, { type ModalButton } from "./components/Modal";
+import SettingsModal from "./components/SettingsModal";
+import CachePanel from "./components/CachePanel";
+import MenuBar, { type MenuGroup } from "./components/MenuBar";
+import Toolbar from "./components/Toolbar";
+
+import { api, type CacheEntry, type OpenedDoc } from "./lib/ipc";
+import { bridge } from "./lib/bridge";
+import { extractOutline, type OutlineItem } from "./lib/outline";
+import {
+  buildPackItems,
+  baseName,
+  collectCacheNames,
+  dirName,
+} from "./lib/textpack";
+import {
+  loadSettings,
+  persistSettings,
+  MAX_TABS,
+  type Settings,
+  type TabState,
+  type ViewMode,
+} from "./stores/app";
+
+const MENUS: MenuGroup[] = [
+  {
+    label: "文件",
+    mnemonic: "f",
+    entries: [
+      { id: "file.new", label: "新建", shortcut: "Ctrl+N" },
+      { id: "file.open", label: "打开…", shortcut: "Ctrl+O" },
+      { id: "file.save", label: "保存", shortcut: "Ctrl+S" },
+      { id: "file.saveas", label: "另存为…", shortcut: "Ctrl+Shift+S" },
+      { separator: true },
+      { id: "file.close", label: "关闭标签", shortcut: "Ctrl+W" },
+    ],
+  },
+  {
+    label: "编辑",
+    mnemonic: "e",
+    entries: [
+      { id: "edit.undo", label: "撤销", shortcut: "Ctrl+Z" },
+      { id: "edit.redo", label: "重做", shortcut: "Ctrl+Y" },
+      { separator: true },
+      { id: "edit.cut", label: "剪切", shortcut: "Ctrl+X" },
+      { id: "edit.copy", label: "复制", shortcut: "Ctrl+C" },
+      { id: "edit.paste", label: "粘贴", shortcut: "Ctrl+V" },
+      { separator: true },
+      { id: "edit.selectall", label: "全选", shortcut: "Ctrl+A" },
+      { id: "doc.search", label: "查找", shortcut: "Ctrl+F" },
+    ],
+  },
+  {
+    label: "插入",
+    mnemonic: "i",
+    entries: [
+      { id: "insert.image", label: "图片…" },
+      { id: "insert.attachment", label: "附件…" },
+      { separator: true },
+      { id: "fmt.link", label: "链接" },
+      { id: "fmt.table", label: "表格" },
+      { id: "fmt.hr", label: "分隔线" },
+    ],
+  },
+  {
+    label: "视图",
+    mnemonic: "v",
+    entries: [
+      { id: "view.source", label: "源码视图" },
+      { id: "view.preview", label: "预览视图" },
+      { id: "view.readonly", label: "只读视图" },
+      { separator: true },
+      { id: "app.settings", label: "字体设置" },
+      { id: "app.cache", label: "资源缓存" },
+    ],
+  },
+  {
+    label: "帮助",
+    mnemonic: "h",
+    entries: [
+      { id: "help.shortcuts", label: "快捷键" },
+      { id: "help.about", label: "关于 hangboMD" },
+    ],
+  },
+];
+
+interface AppState {
+  tabs: TabState[];
+  activeId: string | null;
+  rootDir: string | null;
+  settings: Settings;
+}
+
+interface ModalSpec {
+  title: string;
+  message: string;
+  buttons: ModalButton[];
+  resolve: (value: string) => void;
+}
+
+function newId(): string {
+  return crypto.randomUUID();
+}
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+export default function App() {
+  const [state, setState] = createStore<AppState>({
+    tabs: [],
+    activeId: null,
+    rootDir: null,
+    settings: loadSettings(),
+  });
+
+  const [modal, setModal] = createSignal<ModalSpec | null>(null);
+  const [toast, setToast] = createSignal<string | null>(null);
+  const [showSettings, setShowSettings] = createSignal(false);
+  const [showCache, setShowCache] = createSignal(false);
+  const [saving, setSaving] = createSignal(false);
+
+  const active = () => state.tabs.find((tab) => tab.id === state.activeId) ?? null;
+  const outline = createMemo(() => {
+    const tab = active();
+    return tab ? extractOutline(tab.content) : [];
+  });
+
+  let toastTimer: number | undefined;
+  function notify(message: string) {
+    setToast(message);
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => setToast(null), 4000);
+  }
+
+  function ask(title: string, message: string, buttons?: ModalButton[]): Promise<string> {
+    return new Promise((resolve) => {
+      setModal({
+        title,
+        message,
+        buttons: buttons ?? [{ label: "知道了", value: "ok" }],
+        resolve,
+      });
+    });
+  }
+
+  function answer(value: string) {
+    const current = modal();
+    if (!current) return;
+    setModal(null);
+    current.resolve(value);
+  }
+
+  // ── 打开 / 新建 / 关闭 ─────────────────────────────────────────────
+
+  function guardTabLimit(): boolean {
+    if (state.tabs.length >= MAX_TABS) {
+      void ask(
+        "标签页已达上限",
+        `最多同时打开 ${MAX_TABS} 个标签页，请先关闭部分标签页后再打开新文件。`,
+        [{ label: "知道了", value: "ok" }],
+      );
+      return false;
+    }
+    return true;
+  }
+
+  function materialize(doc: OpenedDoc) {
+    let content = doc.markdown;
+    const layout: Record<string, string> = {};
+    const names: Record<string, string> = {};
+    const sorted = [...doc.resources].sort((a, b) => b.entry.length - a.entry.length);
+    for (const resource of sorted) {
+      const cacheName = `${resource.uuid}.${resource.ext}`;
+      layout[cacheName] = resource.entry;
+      names[cacheName] = resource.name;
+      const link =
+        resource.kind === "image"
+          ? `tp-cache://${cacheName}`
+          : `tp-attach://${resource.uuid}/${resource.name}`;
+      content = content.split(`./${resource.entry}`).join(link);
+      content = content.split(resource.entry).join(link);
+    }
+    return { content, layout, names };
+  }
+
+  async function openPath(path: string) {
+    const existing = state.tabs.find((tab) => tab.path === path);
+    if (existing) {
+      setState("activeId", existing.id);
+      return;
+    }
+    if (!guardTabLimit()) return;
+
+    try {
+      const doc = await api.readDoc(path);
+      const prepared = materialize(doc);
+      const tab: TabState = {
+        id: newId(),
+        path,
+        kind: /\.textpack$/i.test(path) ? "textpack" : "md",
+        content: prepared.content,
+        saved: prepared.content,
+        view: "source",
+        layout: prepared.layout,
+        names: prepared.names,
+      };
+      setState("tabs", (tabs) => [...tabs, tab]);
+      setState("activeId", tab.id);
+      setState("rootDir", dirName(path));
+      void api.watchFile(path).catch(() => {});
+      publishRefsFor(tab);
+    } catch (err) {
+      await ask("打开失败", String(err), [{ label: "知道了", value: "ok" }]);
+    }
+  }
+
+  function newTab() {
+    if (!guardTabLimit()) return;
+    const tab: TabState = {
+      id: newId(),
+      path: null,
+      kind: "md",
+      content: "",
+      saved: "",
+      view: "source",
+      layout: {},
+      names: {},
+    };
+    setState("tabs", (tabs) => [...tabs, tab]);
+    setState("activeId", tab.id);
+  }
+
+  async function closeTab(id: string) {
+    const tab = state.tabs.find((item) => item.id === id);
+    if (!tab) return;
+    if (tab.content !== tab.saved) {
+      const answerValue = await ask(
+        "未保存的修改",
+        `「${tab.path ? baseName(tab.path) : "未命名"}」有未保存的修改，关闭后将丢失。`,
+        [
+          { label: "取消", value: "cancel" },
+          { label: "关闭不保存", value: "close", danger: true },
+        ],
+      );
+      if (answerValue !== "close") return;
+    }
+
+    const index = state.tabs.findIndex((item) => item.id === id);
+    const path = tab.path;
+    const remaining = state.tabs.filter((item) => item.id !== id);
+    setState("tabs", remaining);
+    if (state.activeId === id) {
+      const next = remaining[Math.min(index, remaining.length - 1)];
+      setState("activeId", next ? next.id : null);
+    }
+    if (path && !remaining.some((item) => item.path === path)) {
+      void api.unwatchFile(path).catch(() => {});
+    }
+  }
+
+  // ── 保存 ──────────────────────────────────────────────────────────
+
+  async function pickSaveTarget(tab: TabState, saveAs: boolean): Promise<string | null> {
+    let target = tab.path;
+    if (!target || saveAs) {
+      const picked = await saveDialog({
+        title: "保存文档",
+        defaultPath: tab.path ?? (tab.kind === "textpack" ? "未命名.textpack" : "未命名.md"),
+        filters: [
+          { name: "Markdown", extensions: ["md"] },
+          { name: "TextPack", extensions: ["textpack"] },
+        ],
+      });
+      if (!picked) return null;
+      target = picked;
+      if (!/\.(md|textpack)$/i.test(target)) {
+        target += tab.kind === "textpack" ? ".textpack" : ".md";
+      }
+    }
+    return target;
+  }
+
+  async function saveTab(id: string, saveAs = false): Promise<boolean> {
+    const tab = state.tabs.find((item) => item.id === id);
+    if (!tab) return false;
+    const target = await pickSaveTarget(tab, saveAs);
+    if (!target) return false;
+
+    const kind = /\.textpack$/i.test(target) ? "textpack" : "md";
+    const content = tab.content;
+    setSaving(true);
+    try {
+      if (kind === "md") {
+        await api.saveText(target, content);
+      } else {
+        await api.packTextpack(target, content, buildPackItems(tab));
+      }
+    } catch (err) {
+      setSaving(false);
+      await ask("保存失败", String(err), [{ label: "知道了", value: "ok" }]);
+      return false;
+    }
+    setSaving(false);
+
+    const index = state.tabs.findIndex((item) => item.id === id);
+    const wasUnsaved = !tab.path;
+    if (index >= 0) {
+      setState("tabs", index, { path: target, kind, saved: content });
+    }
+    if (wasUnsaved || saveAs) {
+      void api.watchFile(target).catch(() => {});
+      setState("rootDir", dirName(target));
+    }
+    const updated = state.tabs.find((item) => item.id === id);
+    if (updated) publishRefsFor(updated);
+    notify(kind === "textpack" ? "textpack 已保存" : "已保存到磁盘");
+    return true;
+  }
+
+  // ── 自动保存（普通 md 3s / textpack 10s 防抖） ────────────────────
+
+  const lastEdit = new Map<string, number>();
+  const busySaving = new Set<string>();
+
+  async function autoSaveTick() {
+    for (const tab of state.tabs) {
+      if (!tab.path) continue;
+      if (tab.content === tab.saved) continue;
+      if (busySaving.has(tab.id)) continue;
+      const idle = Date.now() - (lastEdit.get(tab.id) ?? 0);
+      const limit = tab.kind === "textpack" ? 10000 : 3000;
+      if (idle < limit) continue;
+
+      busySaving.add(tab.id);
+      try {
+        if (tab.kind === "md") {
+          await api.saveText(tab.path, tab.content);
+        } else {
+          await api.packTextpack(tab.path, tab.content, buildPackItems(tab));
+        }
+        const index = state.tabs.findIndex((item) => item.id === tab.id);
+        if (index >= 0) setState("tabs", index, "saved", tab.content);
+      } catch (err) {
+        notify(`自动保存失败：${String(err)}`);
+        lastEdit.set(tab.id, Date.now() + 5000);
+      } finally {
+        busySaving.delete(tab.id);
+      }
+    }
+  }
+
+  // ── 内容变化 / 引用登记 / 网络图片落盘 ────────────────────────────
+
+  const refsTimers = new Map<string, number>();
+  const remoteTimers = new Map<string, number>();
+  const remoteSeen = new Map<string, string>();
+
+  function publishRefsFor(tab: TabState) {
+    if (!tab.path) return;
+    void api.publishRefs(tab.path, collectCacheNames(tab.content)).catch(() => {});
+  }
+
+  function scheduleRefs(tabId: string) {
+    window.clearTimeout(refsTimers.get(tabId));
+    refsTimers.set(
+      tabId,
+      window.setTimeout(() => {
+        const tab = state.tabs.find((item) => item.id === tabId);
+        if (tab) publishRefsFor(tab);
+      }, 600),
+    );
+  }
+
+  function handleContent(id: string, value: string) {
+    setState("tabs", (tab) => tab.id === id, "content", value);
+    lastEdit.set(id, Date.now());
+    scheduleRefs(id);
+    window.clearTimeout(remoteTimers.get(id));
+    remoteTimers.set(
+      id,
+      window.setTimeout(() => void pullRemoteImages(id), 500),
+    );
+  }
+
+  function replaceRemote(content: string, url: string, replacement: string): string {
+    const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    let next = content.replace(
+      new RegExp(`\\](\\s*<?)${escaped}(>?\\s*\\))`, "g"),
+      (_match, open: string, close: string) => `](${open}${replacement}${close}`,
+    );
+    next = next.replace(
+      new RegExp(`(src=["'])${escaped}(["'])`, "g"),
+      (_match, open: string, close: string) => `${open}${replacement}${close}`,
+    );
+    return next;
+  }
+
+  async function pullRemoteImages(tabId: string) {
+    const tab = state.tabs.find((item) => item.id === tabId);
+    if (!tab) return;
+    const urls = new Set<string>();
+    for (const match of tab.content.matchAll(/!\[[^\]]*\]\(\s*<?(https?:\/\/[^)\s>]+)>?/g)) {
+      urls.add(match[1]);
+    }
+    for (const match of tab.content.matchAll(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/gi)) {
+      urls.add(match[1]);
+    }
+
+    for (const url of [...urls]) {
+      if (remoteSeen.has(url)) continue;
+      remoteSeen.set(url, "pending");
+      try {
+        const entry = await api.fetchRemoteImage(url);
+        const index = state.tabs.findIndex((item) => item.id === tabId);
+        if (index < 0) return;
+        setState("tabs", index, "content", (previous: string) =>
+          replaceRemote(previous, url, `tp-cache://${entry.name}`),
+        );
+        setState("tabs", index, "names", entry.name, `remote.${entry.ext}`);
+        remoteSeen.set(url, "done");
+        lastEdit.set(tabId, Date.now());
+      } catch {
+        // 失败：保留原始 http 链接，预览里显示失败标记
+        remoteSeen.set(url, "failed");
+      }
+    }
+  }
+
+  // ── 插图 ──────────────────────────────────────────────────────────
+
+  function appendImageMarkup(tabIndex: number, entry: CacheEntry, fileName: string) {
+    const alt = fileName.replace(/\.[^.]+$/, "") || "image";
+    const markup = `![${alt}](tp-cache://${entry.name})`;
+    setState("tabs", tabIndex, "names", entry.name, fileName);
+    const tab = state.tabs[tabIndex];
+    if (tab && tab.id === state.activeId && tab.view === "source") {
+      bridge.insertText(markup);
+    } else {
+      setState("tabs", tabIndex, "content", (content: string) =>
+        content + (content.length === 0 || content.endsWith("\n") ? "" : "\n") + markup + "\n",
+      );
+      lastEdit.set(state.tabs[tabIndex].id, Date.now());
+    }
+  }
+
+  async function insertImageFromPath(path: string) {
+    let index = state.tabs.findIndex((tab) => tab.id === state.activeId);
+    if (index < 0) {
+      newTab();
+      index = state.tabs.findIndex((tab) => tab.id === state.activeId);
+    }
+    if (index < 0) return;
+    try {
+      const entry = await api.importImage(path);
+      appendImageMarkup(index, entry, baseName(path));
+    } catch (err) {
+      notify(`插入图片失败：${String(err)}`);
+    }
+  }
+
+  async function insertImageFromFile(file: File) {
+    let index = state.tabs.findIndex((tab) => tab.id === state.activeId);
+    if (index < 0) {
+      newTab();
+      index = state.tabs.findIndex((tab) => tab.id === state.activeId);
+    }
+    if (index < 0) return;
+    try {
+      const dataUrl = await readAsDataUrl(file);
+      const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+      const ext = file.type.startsWith("image/") ? file.type.slice(6) : "png";
+      const entry = await api.storeImageBase64(base64, ext === "jpeg" ? "jpg" : ext);
+      appendImageMarkup(index, entry, file.name || `paste.${entry.ext}`);
+    } catch (err) {
+      notify(`插入图片失败：${String(err)}`);
+    }
+  }
+
+  function appendAttachmentMarkup(tabIndex: number, entry: CacheEntry, fileName: string) {
+    const uuid = entry.name.split(".")[0];
+    const markup = `[${fileName}](tp-attach://${uuid}/${fileName})`;
+    setState("tabs", tabIndex, "names", entry.name, fileName);
+    const tab = state.tabs[tabIndex];
+    if (tab && tab.id === state.activeId && tab.view === "source") {
+      bridge.insertText(markup);
+    } else {
+      setState("tabs", tabIndex, "content", (content: string) =>
+        content + (content.length === 0 || content.endsWith("\n") ? "" : "\n") + markup + "\n",
+      );
+      lastEdit.set(state.tabs[tabIndex].id, Date.now());
+    }
+  }
+
+  async function insertAttachmentFromPath(path: string) {
+    let index = state.tabs.findIndex((tab) => tab.id === state.activeId);
+    if (index < 0) {
+      newTab();
+      index = state.tabs.findIndex((tab) => tab.id === state.activeId);
+    }
+    if (index < 0) return;
+    try {
+      const entry = await api.importAttachment(path);
+      appendAttachmentMarkup(index, entry, baseName(path));
+    } catch (err) {
+      notify(`插入附件失败：${String(err)}`);
+    }
+  }
+
+  const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|tiff?|ico|avif|heic|jfif)$/i;
+
+  async function handleDroppedPaths(paths: string[]) {
+    const documents = paths.filter((path) => /\.(md|textpack)$/i.test(path));
+    const others = paths.filter((path) => !/\.(md|textpack)$/i.test(path));
+    for (const path of others) {
+      if (IMAGE_EXT.test(path)) await insertImageFromPath(path);
+      else await insertAttachmentFromPath(path);
+    }
+    for (const path of documents) {
+      await openPath(path);
+    }
+  }
+
+  // ── 外部变更 / 拖拽 / 快捷键 ──────────────────────────────────────
+
+  const pendingChange = new Set<string>();
+
+  async function reloadTab(id: string) {
+    const tab = state.tabs.find((item) => item.id === id);
+    if (!tab?.path) return;
+    try {
+      const doc = await api.readDoc(tab.path);
+      const prepared = materialize(doc);
+      const index = state.tabs.findIndex((item) => item.id === id);
+      if (index < 0) return;
+      setState("tabs", index, {
+        content: prepared.content,
+        saved: prepared.content,
+        layout: prepared.layout,
+        names: prepared.names,
+      });
+      notify("已从磁盘重载");
+    } catch (err) {
+      notify(`重载失败：${String(err)}`);
+    }
+  }
+
+  const cleanups: Array<() => void> = [];
+
+  onMount(() => {
+    void (async () => {
+      const unlistenChange = await listen<string>("doc-extern-changed", async (event) => {
+        const path = event.payload;
+        const tab = state.tabs.find((item) => item.path === path);
+        if (!tab) return;
+        if (pendingChange.has(path)) return;
+        pendingChange.add(path);
+        window.setTimeout(() => pendingChange.delete(path), 1000);
+
+        const picked = await ask(
+          "文件已被外部修改",
+          `「${tab.path ? baseName(tab.path) : "文档"}」在磁盘上发生了变化。重载会丢弃当前未保存的修改。`,
+          [
+            { label: "忽略", value: "ignore" },
+            { label: "重载", value: "reload", danger: true },
+          ],
+        );
+        if (picked !== "reload") return;
+        await reloadTab(tab.id);
+      });
+      cleanups.push(unlistenChange);
+
+      const unlistenDrop = await getCurrentWebview().onDragDropEvent((event) => {
+        if (event.payload.type === "drop") {
+          void handleDroppedPaths(event.payload.paths);
+        }
+      });
+      cleanups.push(unlistenDrop);
+    })();
+
+    const interval = window.setInterval(() => void autoSaveTick(), 1000);
+    cleanups.push(() => window.clearInterval(interval));
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      const meta = event.ctrlKey || event.metaKey;
+      if (!meta) return;
+      if (event.key.toLowerCase() === "s") {
+        event.preventDefault();
+        if (state.activeId) void saveTab(state.activeId, event.shiftKey);
+      } else if (event.key.toLowerCase() === "n") {
+        event.preventDefault();
+        newTab();
+      } else if (event.key.toLowerCase() === "o") {
+        event.preventDefault();
+        void pickFile();
+      } else if (event.key.toLowerCase() === "w") {
+        event.preventDefault();
+        if (state.activeId) void closeTab(state.activeId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    cleanups.push(() => window.removeEventListener("keydown", onKeyDown));
+
+    // 粘贴位图（截图等）走窗口级兜底，编辑器内的粘贴由 CodeMirror 处理
+    const onPaste = (event: ClipboardEvent) => {
+      const files = event.clipboardData?.files;
+      if (!files || files.length === 0) return;
+      const images = Array.from(files).filter((file) => file.type.startsWith("image/"));
+      if (images.length === 0) return;
+      const target = event.target as HTMLElement | null;
+      if (target && target.closest(".cm-host")) return;
+      event.preventDefault();
+      for (const file of images) void insertImageFromFile(file);
+    };
+    window.addEventListener("paste", onPaste);
+    cleanups.push(() => window.removeEventListener("paste", onPaste));
+  });
+
+  onCleanup(() => {
+    window.clearTimeout(toastTimer);
+    cleanups.forEach((fn) => fn());
+  });
+
+  // ── 视图操作 ──────────────────────────────────────────────────────
+
+  function withSource(fn: () => void) {
+    const tab = active();
+    if (!tab) {
+      notify("先新建或打开一个文档");
+      return;
+    }
+    if (tab.view === "source") {
+      fn();
+      return;
+    }
+    setView("source");
+    // 等源码编辑器重建完成再落笔
+    window.setTimeout(fn, 140);
+  }
+
+  async function copySelection(cut: boolean) {
+    const tab = active();
+    if (!tab || tab.view !== "source") {
+      notify("复制 / 剪切请在源码视图中进行");
+      return;
+    }
+    const text = bridge.selectedText();
+    if (!text) {
+      notify("没有选中任何内容");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      if (cut) bridge.replaceSelection("");
+      notify(cut ? "已剪切" : "已复制");
+    } catch {
+      notify(`写入剪贴板失败，请改用 ${cut ? "Ctrl+X" : "Ctrl+C"}`);
+    }
+  }
+
+  async function pasteClipboard() {
+    const tab = active();
+    if (!tab || tab.view !== "source") {
+      notify("粘贴请在源码视图中进行");
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      bridge.replaceSelection(text);
+      bridge.focus();
+    } catch {
+      notify("读取剪贴板失败，请改用 Ctrl+V");
+    }
+  }
+
+  async function pickImage() {
+    const picked = await openDialog({
+      multiple: false,
+      title: "插入图片",
+      filters: [
+        {
+          name: "图片",
+          extensions: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg", "tif", "tiff", "ico", "avif"],
+        },
+      ],
+    });
+    if (typeof picked === "string") await insertImageFromPath(picked);
+  }
+
+  async function pickAttachment() {
+    const picked = await openDialog({ multiple: false, title: "插入附件" });
+    if (typeof picked !== "string") return;
+    if (/\.(md|textpack)$/i.test(picked)) {
+      notify("文档请用「打开」或拖拽，不会作为附件插入");
+      return;
+    }
+    await insertAttachmentFromPath(picked);
+  }
+
+  function runAction(id: string) {
+    switch (id) {
+      case "file.new":
+        newTab();
+        break;
+      case "file.open":
+        void pickFile();
+        break;
+      case "file.save":
+        if (state.activeId) void saveTab(state.activeId);
+        break;
+      case "file.saveas":
+        if (state.activeId) void saveTab(state.activeId, true);
+        break;
+      case "file.close":
+        if (state.activeId) void closeTab(state.activeId);
+        break;
+      case "edit.undo":
+        bridge.undo();
+        break;
+      case "edit.redo":
+        bridge.redo();
+        break;
+      case "edit.cut":
+        void copySelection(true);
+        break;
+      case "edit.copy":
+        void copySelection(false);
+        break;
+      case "edit.paste":
+        void pasteClipboard();
+        break;
+      case "edit.selectall":
+        bridge.selectAll();
+        break;
+      case "doc.search":
+        if (active()?.view === "source") bridge.openSearch();
+        else notify("文档内查找仅支持源码视图");
+        break;
+      case "insert.image":
+        void pickImage();
+        break;
+      case "insert.attachment":
+        void pickAttachment();
+        break;
+      case "fmt.bold":
+        withSource(() => bridge.wrapSelection("**", "**"));
+        break;
+      case "fmt.italic":
+        withSource(() => bridge.wrapSelection("*", "*"));
+        break;
+      case "fmt.code":
+        withSource(() => bridge.wrapSelection("`", "`"));
+        break;
+      case "fmt.quote":
+        withSource(() => bridge.linePrefix("> "));
+        break;
+      case "fmt.h1":
+        withSource(() => bridge.linePrefix("# "));
+        break;
+      case "fmt.h2":
+        withSource(() => bridge.linePrefix("## "));
+        break;
+      case "fmt.ul":
+        withSource(() => bridge.linePrefix("- "));
+        break;
+      case "fmt.ol":
+        withSource(() => bridge.linePrefix("1. "));
+        break;
+      case "fmt.indent":
+        withSource(() => bridge.indent());
+        break;
+      case "fmt.outdent":
+        withSource(() => bridge.outdent());
+        break;
+      case "fmt.link":
+        withSource(() => bridge.insertText("[](https://)"));
+        break;
+      case "fmt.table": {
+        const table =
+          "| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |";
+        withSource(() => bridge.insertBlock(table));
+        break;
+      }
+      case "fmt.hr":
+        withSource(() => bridge.insertBlock("---"));
+        break;
+      case "view.source":
+        setView("source");
+        break;
+      case "view.preview":
+        setView("preview");
+        break;
+      case "view.readonly":
+        setView("readonly");
+        break;
+      case "app.settings":
+        setShowSettings(true);
+        break;
+      case "app.cache":
+        setShowCache(true);
+        break;
+      case "help.shortcuts":
+        void ask(
+          "快捷键",
+          [
+            "Ctrl+N 新建　Ctrl+O 打开　Ctrl+S 保存　Ctrl+Shift+S 另存为",
+            "Ctrl+W 关闭标签　Ctrl+F 文档内查找",
+            "Ctrl+Z 撤销　Ctrl+Y 重做　Ctrl+A 全选",
+            "Ctrl+B 加粗　Ctrl+I 斜体",
+            "Tab 缩进　拖入图片即插入　拖入 .md/.textpack 在新标签打开",
+          ].join("\n"),
+          [{ label: "知道了", value: "ok" }],
+        );
+        break;
+      case "help.about":
+        void ask(
+          "关于 hangboMD",
+          [
+            "hangboMD 0.1.0",
+            "轻量本地 Markdown 编辑器 · Tauri 2 + SolidJS",
+            "支持 .md 与自定义 .textpack（标准 zip，可直接解压）",
+            "图片与附件存放于全局永久缓存，textpack 保存时打包进包内。",
+          ].join("\n"),
+          [{ label: "知道了", value: "ok" }],
+        );
+        break;
+      default:
+        break;
+    }
+  }
+
+  function setView(view: ViewMode) {
+    const tab = active();
+    if (!tab) return;
+    setState("tabs", (item) => item.id === tab.id, "view", view);
+  }
+
+  function jumpTo(item: OutlineItem) {
+    const tab = active();
+    if (!tab) return;
+    if (tab.view === "source") bridge.jumpToLine(item.line);
+    else bridge.jumpToHeading(item.text);
+  }
+
+  async function pickFile() {
+    const picked = await openDialog({
+      multiple: false,
+      title: "打开 Markdown / TextPack",
+      filters: [{ name: "Markdown / TextPack", extensions: ["md", "textpack"] }],
+    });
+    if (typeof picked === "string") await openPath(picked);
+  }
+
+  async function pickFolder() {
+    const picked = await openDialog({ directory: true, multiple: false, title: "选择文件夹" });
+    if (typeof picked === "string") setState("rootDir", picked);
+  }
+
+  function updateSettings(patch: Partial<Settings>) {
+    setState("settings", patch);
+    persistSettings(state.settings);
+  }
+
+  const statusText = () => {
+    const tab = active();
+    if (!tab) return "";
+    if (saving()) return "保存中…";
+    if (!tab.path) return tab.content === tab.saved ? "未保存的新文档" : "有未保存的修改";
+    return tab.content === tab.saved ? "已保存" : "未保存";
+  };
+
+  return (
+    <div class="app">
+      <MenuBar groups={MENUS} onAction={runAction} />
+      <Toolbar
+        hasTab={active() !== null}
+        canFormat={active()?.view === "source"}
+        view={active()?.view ?? null}
+        tabsCount={state.tabs.length}
+        onAction={runAction}
+        onView={setView}
+      />
+      <div class="app-body">
+      <Sidebar
+        rootDir={state.rootDir}
+        activePath={active()?.path ?? null}
+        outline={outline()}
+        onPickFolder={() => void pickFolder()}
+        onOpenFile={(path) => void openPath(path)}
+        onJump={jumpTo}
+      />
+
+      <main class="main">
+        <TabBar
+          tabs={state.tabs}
+          activeId={state.activeId}
+          onSelect={(id) => setState("activeId", id)}
+          onClose={(id) => void closeTab(id)}
+          onNew={newTab}
+          full={state.tabs.length >= MAX_TABS}
+        />
+
+        <div class="editor-area">
+          <Show
+            when={active()}
+            fallback={
+              <div class="welcome">
+                <div class="welcome-title">hangboMD</div>
+                <div class="welcome-sub">轻量本地 Markdown 编辑器 · 支持 .md 与 .textpack</div>
+                <div class="welcome-actions">
+                  <button class="btn primary" onClick={() => void pickFile()}>
+                    打开文件
+                  </button>
+                  <button class="btn" onClick={newTab}>
+                    新建文档
+                  </button>
+                </div>
+                <div class="welcome-hint">
+                  拖入 .md / .textpack 会在新标签打开；拖入图片会插入到当前文档。
+                </div>
+              </div>
+            }
+          >
+            {(tab) => (
+              <>
+                <Show when={tab().view === "source"}>
+                  <SourceEditor
+                    tabId={tab().id}
+                    content={tab().content}
+                    fontFamily={state.settings.srcFont}
+                    fontSize={state.settings.srcSize}
+                    lineHeight={state.settings.srcLine}
+                    onChange={(value) => handleContent(tab().id, value)}
+                  />
+                </Show>
+                <Show when={tab().view !== "source"}>
+                  <Preview
+                    content={tab().content}
+                    settings={state.settings}
+                    readonly={tab().view === "readonly"}
+                    onNotify={notify}
+                  />
+                </Show>
+              </>
+            )}
+          </Show>
+        </div>
+
+      </main>
+      </div>
+
+      <div class="statusbar">
+          <span class="status-path" title={active()?.path ?? ""}>
+            {active()?.path ?? "未命名文档"}
+          </span>
+          <span class="status-right">
+            <Show when={active()?.view === "readonly"}>
+              <span class="status-chip">只读</span>
+            </Show>
+            <span class="status-text">{statusText()}</span>
+            <span class="status-kind">{active()?.kind === "textpack" ? "TEXTPACK" : "MARKDOWN"}</span>
+            <span class="status-tabs">
+              {state.tabs.length}/{MAX_TABS}
+            </span>
+          </span>
+        </div>
+
+
+      <Show when={modal()}>
+        {(spec) => (
+          <Modal
+            title={spec().title}
+            message={spec().message}
+            buttons={spec().buttons}
+            onSelect={answer}
+          />
+        )}
+      </Show>
+
+      <Show when={showSettings()}>
+        <SettingsModal
+          settings={state.settings}
+          onChange={updateSettings}
+          onClose={() => setShowSettings(false)}
+        />
+      </Show>
+
+      <Show when={showCache()}>
+        <CachePanel onClose={() => setShowCache(false)} onNotify={notify} />
+      </Show>
+
+      <Show when={toast()}>
+        <div class="toast">{toast()}</div>
+      </Show>
+    </div>
+  );
+}
