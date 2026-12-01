@@ -338,7 +338,16 @@ export default function App() {
       if (kind === "md") {
         await api.saveText(target, content);
       } else {
-        await api.packTextpack(target, content, buildPackItems(tab));
+        const packed = await api.packTextpack(
+          target,
+          content,
+          buildPackItems(tab, content),
+        );
+        notify(
+          packed.resources > 0
+            ? `textpack 已保存（${packed.resources} 个资源）`
+            : "textpack 已保存（无图片/附件）",
+        );
       }
     } catch (err) {
       setSaving(false);
@@ -358,7 +367,7 @@ export default function App() {
     }
     const updated = state.tabs.find((item) => item.id === id);
     if (updated) publishRefsFor(updated);
-    notify(kind === "textpack" ? "textpack 已保存" : "已保存到磁盘");
+    if (kind === "md") notify("已保存到磁盘");
     return true;
   }
 
@@ -381,7 +390,7 @@ export default function App() {
         if (tab.kind === "md") {
           await api.saveText(tab.path, tab.content);
         } else {
-          await api.packTextpack(tab.path, tab.content, buildPackItems(tab));
+          await api.packTextpack(tab.path, tab.content, buildPackItems(tab, tab.content));
         }
         const index = state.tabs.findIndex((item) => item.id === tab.id);
         if (index >= 0) setState("tabs", index, "saved", tab.content);

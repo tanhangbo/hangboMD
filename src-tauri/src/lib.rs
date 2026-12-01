@@ -66,7 +66,7 @@ async fn pack_textpack(
     path: String,
     markdown: String,
     items: Vec<textpack::PackItem>,
-) -> Result<(), String> {
+) -> Result<textpack::PackSummary, String> {
     let handle = app.clone();
     watcher::suppress(&app, &path);
     tauri::async_runtime::spawn_blocking(move || textpack::pack(&handle, &path, &markdown, &items))

@@ -18,11 +18,11 @@ export function collectCacheNames(content: string): string[] {
 }
 
 /** 保存 textpack 时提交给后端的资源清单 */
-export function buildPackItems(tab: TabState): PackItem[] {
+export function buildPackItems(tab: TabState, content: string = tab.content): PackItem[] {
   const items: PackItem[] = [];
   const seen = new Set<string>();
 
-  for (const m of tab.content.matchAll(CACHE_RE)) {
+  for (const m of content.matchAll(CACHE_RE)) {
     const cacheName = m[1];
     if (seen.has(cacheName)) continue;
     seen.add(cacheName);
@@ -36,7 +36,7 @@ export function buildPackItems(tab: TabState): PackItem[] {
     });
   }
 
-  for (const m of tab.content.matchAll(ATTACH_RE)) {
+  for (const m of content.matchAll(ATTACH_RE)) {
     const uuid = m[1];
     const fileName = m[2];
     const cacheName = attachmentCacheName(uuid, fileName);

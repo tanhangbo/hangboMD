@@ -52,12 +52,17 @@ export interface PackItem {
   entry: string | null;
 }
 
+export interface PackSummary {
+  resources: number;
+  bytes: number;
+}
+
 export const api = {
   listDir: (path: string) => invoke<DirEntry[]>("list_dir", { path }),
   readDoc: (path: string) => invoke<OpenedDoc>("read_document", { path }),
   saveText: (path: string, content: string) => invoke<void>("save_text", { path, content }),
   packTextpack: (path: string, markdown: string, items: PackItem[]) =>
-    invoke<void>("pack_textpack", { path, markdown, items }),
+    invoke<PackSummary>("pack_textpack", { path, markdown, items }),
   importImage: (path: string) => invoke<CacheEntry>("import_image", { path }),
   importAttachment: (path: string) => invoke<CacheEntry>("import_attachment", { path }),
   storeImageBase64: (data: string, ext: string) =>

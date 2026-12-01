@@ -38,6 +38,12 @@ pub struct PackItem {
     pub entry: Option<String>,
 }
 
+#[derive(Serialize)]
+pub struct PackSummary {
+    pub resources: usize,
+    pub bytes: u64,
+}
+
 #[derive(Serialize, Deserialize, Default, Clone)]
 struct ManifestRes {
     #[serde(default)]
@@ -176,15 +182,22 @@ pub fn pack(
     path: &str,
     markdown: &str,
     items: &[PackItem],
-) -> Result<(), String> {
+) -> Result<PackSummary, String> {
     let target = Path::new(path);
     let tmp = target.with_extension("tmp.textpack");
-    let mut body = markdown.to_string();
+
+    // 富文本编辑器偶尔会把协议里的冒号转义成 `\:`，先归一化，
+    // 否则既补不进资源清单，正文里也换不掉。
+    let mut body = normalize_protocol(markdown);
+
+    // 前端漏传（例如 `<img src="tp-cache://…">` 没被列进清单）时，
+    // 以正文里的引用为准补齐条目，保证 assets 不会空着。
+    let plan_items = complete_items(&body, items);
     let mut manifest_res: Vec<ManifestRes> = Vec::new();
     let mut used: Vec<String> = Vec::new();
     let mut plan: Vec<(String, Vec<u8>)> = Vec::new();
 
-    for item in items {
+    for item in &plan_items {
         let cache_file = cache::file_for(app, &item.cache_name)?;
         let bytes = fs::read(&cache_file).map_err(|e| format!("读取缓存资源失败：{}", e))?;
 
@@ -252,17 +265,168 @@ pub fn pack(
     }
     writer.finish().map_err(|e| e.to_string())?;
 
+    if body.contains("tp-cache://") || body.contains("tp-attach://") {
+        return Err("打包后正文里仍有 tp-cache / tp-attach 引用，已放弃覆盖原文件".to_string());
+    }
+
     // 校验临时包：条目数 + 每个条目可完整读出 + 大小一致
     verify(&tmp, plan.len() + 2, &plan)?;
 
+    let total_bytes = plan.iter().map(|(_, bytes)| bytes.len() as u64).sum();
+
     // 原子覆盖
     match util::replace_file(&tmp, target) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(PackSummary { resources: plan.len(), bytes: total_bytes }),
         Err(err) => Err(format!(
             "原文件可能被占用，写入失败。已保留临时文件：{}\n{}",
             tmp.display(),
             err
         )),
+    }
+}
+
+/// 把 `tp-cache:\://` / `tp-attach:\://`（富文本转义出的反斜杠）还原成正常协议
+fn normalize_protocol(markdown: &str) -> String {
+    let mut out = String::with_capacity(markdown.len());
+    let mut rest = markdown;
+    while let Some(pos) = rest.find("tp-") {
+        out.push_str(&rest[..pos]);
+        let tail = &rest[pos..];
+        let mut prefix_len = 0;
+        for candidate in ["tp-cache", "tp-attach"] {
+            if tail.starts_with(candidate) {
+                prefix_len = candidate.len();
+                break;
+            }
+        }
+        if prefix_len == 0 {
+            out.push_str("tp-");
+            rest = &tail[3..];
+            continue;
+        }
+        out.push_str(&tail[..prefix_len]);
+        let after = &tail[prefix_len..];
+        let mut i = 0;
+        while after[i..].starts_with('\\') {
+            i += 1;
+        }
+        if after[i..].starts_with("://") {
+            out.push_str("://");
+            rest = &after[i + 3..];
+        } else {
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// 以正文里的 tp-cache / tp-attach 引用为准补齐打包清单
+fn complete_items(markdown: &str, provided: &[PackItem]) -> Vec<PackItem> {
+    let mut items: Vec<PackItem> = provided.to_vec();
+
+    let mut push = |uuid: String, cache_name: String, file_name: String, kind: &str| {
+        if items.iter().any(|i| i.cache_name == cache_name) {
+            return;
+        }
+        items.push(PackItem {
+            uuid,
+            cache_name,
+            file_name,
+            kind: kind.to_string(),
+            entry: None,
+        });
+    };
+
+    for name in scan_refs(markdown, "tp-cache://") {
+        let uuid = name.split('.').next().unwrap_or(&name).to_string();
+        let ext = name.rsplit('.').next().unwrap_or("png").to_string();
+        let short: String = uuid.chars().take(8).collect();
+        push(uuid, name.clone(), format!("image-{}.{}", short, ext), "image");
+    }
+
+    for (uuid, file_name) in scan_attachments(markdown) {
+        let cache_name = format!(
+            "{}.{}",
+            uuid,
+            file_name.rsplit('.').next().unwrap_or("bin")
+        );
+        push(uuid, cache_name, file_name, "file");
+    }
+
+    items
+}
+
+fn is_ref_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')
+}
+
+fn scan_refs(markdown: &str, prefix: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = markdown;
+    while let Some(pos) = rest.find(prefix) {
+        let tail = &rest[pos + prefix.len()..];
+        let token: String = tail.chars().take_while(|c| is_ref_char(*c)).collect();
+        if !token.is_empty() && !out.contains(&token) {
+            out.push(token);
+        }
+        rest = tail;
+    }
+    out
+}
+
+fn scan_attachments(markdown: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    // 形如 <uuid>/<文件名>，文件名里可能带中文
+    let mut rest = markdown;
+    while let Some(pos) = rest.find("tp-attach://") {
+        let tail = &rest[pos + "tp-attach://".len()..];
+        let uuid: String = tail
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect();
+        let after = &tail[uuid.len()..];
+        if after.starts_with('/') {
+            let name: String = after[1..]
+                .chars()
+                .take_while(|c| *c != ')' && *c != '"' && *c != '\'' && !c.is_whitespace())
+                .collect();
+            if !uuid.is_empty() && !name.is_empty() {
+                let decoded = percent_decode(&name);
+                if !out.iter().any(|(u, n)| u == &uuid && n == &decoded) {
+                    out.push((uuid.clone(), decoded));
+                }
+            }
+        }
+        rest = &tail[uuid.len()..];
+    }
+    out
+}
+
+fn percent_decode(input: &str) -> String {
+    let mut out: Vec<u8> = Vec::new();
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push(hi * 16 + lo);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
     }
 }
 
