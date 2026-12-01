@@ -15,6 +15,7 @@ import SettingsModal from "./components/SettingsModal";
 import CachePanel from "./components/CachePanel";
 import MenuBar, { type MenuGroup } from "./components/MenuBar";
 import Toolbar from "./components/Toolbar";
+import SplitView from "./components/SplitView";
 
 import { api, type CacheEntry, type OpenedDoc } from "./lib/ipc";
 import { bridge } from "./lib/bridge";
@@ -218,7 +219,7 @@ export default function App() {
         kind: /\.textpack$/i.test(path) ? "textpack" : "md",
         content: prepared.content,
         saved: prepared.content,
-        view: "source",
+        view: "rich",
         layout: prepared.layout,
         names: prepared.names,
       };
@@ -240,7 +241,7 @@ export default function App() {
       kind: "md",
       content: "",
       saved: "",
-      view: "source",
+      view: "rich",
       layout: {},
       names: {},
     };
@@ -1023,27 +1024,13 @@ export default function App() {
                   />
                 </Show>
                 <Show when={tab().view === "split"}>
-                  <div class="split-view">
-                    <div class="split-pane split-source">
-                      <SourceEditor
-                        tabId={tab().id}
-                        content={tab().content}
-                        fontFamily={state.settings.srcFont}
-                        fontSize={state.settings.srcSize}
-                        lineHeight={state.settings.srcLine}
-                        onChange={(value) => handleContent(tab().id, value)}
-                      />
-                    </div>
-                    <div class="split-divider" />
-                    <div class="split-pane split-preview">
-                      <Preview
-                        content={tab().content}
-                        settings={state.settings}
-                        readonly={true}
-                        onNotify={notify}
-                      />
-                    </div>
-                  </div>
+                  <SplitView
+                    tabId={tab().id}
+                    content={tab().content}
+                    settings={state.settings}
+                    onChange={(value) => handleContent(tab().id, value)}
+                    onNotify={notify}
+                  />
                 </Show>
                 <Show when={tab().view === "rich"}>
                   <RichEditor

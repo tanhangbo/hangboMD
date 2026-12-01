@@ -17,6 +17,13 @@ export function normalizeMarkdown(markdown: string): string {
     }
     if (fence) continue;
 
+    // 空段落会被写成单独的 <br />，这里丢掉（真实换行交给空行表达）
+    if (/^\s*<br\s*\/?>\s*$/i.test(line)) {
+      lines[index] = "";
+      tableInProgress = false;
+      continue;
+    }
+
     // 分隔线统一成 ---（Milkdown 习惯输出 ***）
     if (/^\s*(?:(?:\*\s*){3,}|(?:_\s*){3,}|(?:-\s*){3,})$/.test(line)) {
       lines[index] = "---";
@@ -69,5 +76,5 @@ export function normalizeMarkdown(markdown: string): string {
   }
 
   const result = lines.join("\n");
-  return result.replace(/\n{4,}/g, "\n\n\n").trimEnd() + "\n";
+  return result.replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
 }
