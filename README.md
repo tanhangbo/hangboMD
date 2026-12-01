@@ -6,35 +6,58 @@
 - 不做主题切换，只有一套基础浅色界面
 - 不针对十万字以上大文档做优化，定位是「快速打开、随手记、可打包带走」
 
+## 下载
+
+已编译的 Windows 安装包见 [Releases](https://github.com/tanhangbo/hangboMD/releases)：
+`hangboMD_<版本>_x64-setup.exe`，Windows 10 / 11 x64，依赖 WebView2 Runtime（Win11 自带）。
+
 ---
 
 ## 1. 快速开始
 
 ### 环境要求（Windows）
 
-1. **Node.js 18+**（本仓库在 Node 22 上验证过前端构建）
-2. **Rust**（stable，`rustup` 安装）
-3. **Visual Studio Build Tools**（勾选「使用 C++ 的桌面开发」，提供 MSVC 链接器）
-4. **WebView2 Runtime**（Win11 自带；Win10 需要装 Evergreen Runtime）
+1. **Node.js 18+**（本仓库在 Node 22 上验证过前端构建）与 **pnpm**（依赖以 `pnpm-lock.yaml` 为准）
+2. **Rust stable**（`rustup` 安装）
+3. **C++ 链接器**，二选一：
+   - **MSVC**：Visual Studio Build Tools，安装时勾选「使用 C++ 的桌面开发」
+   - **GNU**（无需管理员权限）：[MinGW-w64](https://github.com/brechtsanders/winlibs_mingw)（UCRT 版）
+     解压后把 `bin` 加入 `PATH`，再执行 `rustup default stable-x86_64-pc-windows-gnu`
+4. **WebView2 Runtime**（Win11 自带；Win10 需装 Evergreen Runtime）
 
 ### 命令
 
 ```bash
-npm install          # 安装前端依赖
-npm run tauri dev    # 开发运行（会先起 vite:1420，再编译 Rust 并打开窗口）
-npm run tauri build  # 生成安装包 / exe，产物在 src-tauri/target/release/bundle
+pnpm install          # 安装前端依赖
+pnpm tauri dev        # 开发运行（先起 vite:1420，再编译 Rust 并打开窗口）
+pnpm tauri build      # 生成 exe 与安装包，产物在 src-tauri/target/release/
 ```
 
 只验证前端（不启动 Tauri）：
 
 ```bash
-npm run build        # tsc --noEmit + vite build
+pnpm run build        # tsc --noEmit + vite build
 ```
 
-> 图标：`src-tauri/icons/` 已包含 Windows 需要的 png + ico。若要给 macOS 打包，先用
-> `npm run tauri icon src-tauri/icons/source.png` 重新生成整套图标（会补 `.icns`）。
+产物位置：
 
-首次 `tauri dev` 会编译 Rust 依赖（几分钟），之后增量很快。
+- 可执行文件：`src-tauri/target/release/hangbo-md.exe`（可直接运行）
+- 安装包：`src-tauri/target/release/bundle/nsis/hangboMD_<版本>_x64-setup.exe`
+
+> 图标：`src-tauri/icons/` 已包含 Windows 需要的 png + ico。若要给 macOS 打包，先用
+> `pnpm tauri icon src-tauri/icons/source.png` 重新生成整套图标（会补 `.icns`）。
+
+首次 `tauri dev` / `tauri build` 会编译全部 Rust 依赖（数分钟），之后增量很快。
+
+### 踩坑提醒
+
+- **版本必须对齐**：`@tauri-apps/api` 与 `tauri` crate、`@tauri-apps/plugin-*` 与 `tauri-plugin-*`
+  crate 必须处于同一主次版本，否则 `tauri build` 会在开头直接拒绝构建。升级时两边一起动。
+- **打包卡在下载 NSIS**：Tauri 会从 GitHub 拉取 NSIS 工具链，网络不稳时容易超时。
+  可手动下载解压到 `%LOCALAPPDATA%\tauri\NSIS\nsis-3.13`，或设置环境变量 `NSIS_PATH`
+  指向包含 `makensis.exe` 的目录（Tauri 2.13+ 支持）。
+- **国内网络**：cargo 建议换镜像（rsproxy、清华源等），否则拉取 crates 极慢；GitHub 直连
+  不稳定时可配合代理下载 NSIS / WiX。
 
 ---
 
@@ -146,7 +169,7 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 
 `markdown.ts` 开了 `html: true`，并用 DOMPurify 过滤，允许 `src/width/height`。
 
-## 3.5 编辑模式（富文本）
+### 3.7 编辑模式（富文本）
 
 源码视图是「改 markdown」，编辑模式是「改排版」：同一份文档在 `contenteditable` 里以渲染结果呈现，
 加粗、标题、列表、引用、链接、插图都直接在版面上操作，切换回源码视图时再序列化成 markdown。
