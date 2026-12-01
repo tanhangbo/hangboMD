@@ -51,6 +51,7 @@ hangboMD/
 │   │   ├── Sidebar.tsx         # 双面板：文件夹树（懒加载）+ 文档大纲
 │   │   ├── TabBar.tsx          # 标签栏（30 上限、dirty 圆点）
 │   │   ├── SourceEditor.tsx    # CodeMirror 6 源码视图 + 文档内查找
+│   │   ├── RichEditor.tsx      # 编辑模式：contenteditable 富文本，DOM ⇄ markdown 双向
 │   │   ├── Preview.tsx         # 预览 / 只读视图，解析 tp-cache / tp-attach
 │   │   ├── SettingsModal.tsx   # 源码/预览字体、字号、行高
 │   │   ├── CachePanel.tsx      # 资源缓存面板（仅手动清理孤立资源）
@@ -145,6 +146,20 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 
 `markdown.ts` 开了 `html: true`，并用 DOMPurify 过滤，允许 `src/width/height`。
 
+## 3.5 编辑模式（富文本）
+
+源码视图是「改 markdown」，编辑模式是「改排版」：同一份文档在 `contenteditable` 里以渲染结果呈现，
+加粗、标题、列表、引用、链接、插图都直接在版面上操作，切换回源码视图时再序列化成 markdown。
+
+- 渲染：`renderMarkdown` 的同一套 HTML，字号行高跟随「预览字体」设置
+- 回写：`lib/rich.ts` 用 turndown + GFM 插件，标题/列表/表格/代码块/链接都能还原成 markdown；
+  带 `width`/`height` 的图片按需求写成 `<img src=… width=…>`，中文附件路径不做百分号转义
+- 只在真正发生编辑时回写（脏标记），只是切换视图不会重排你的空行
+- 工具栏格式按钮自动分流：源码视图走 CodeMirror 的命令，编辑模式走 `document.execCommand`
+  （加粗、斜体、标题、列表、引用、缩进、链接、表格、分隔线、撤销重做）
+- 拖拽/粘贴插图、插入附件在编辑模式下同样插入到光标处
+- 已知取舍：表格对齐行会被规整成 `| --- |`（左对齐语义不变）；极复杂的嵌套 HTML 可能被压平
+
 ---
 
 ## 4. 需求对照
@@ -154,7 +169,7 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 | 启动快、标签 30 上限并弹窗 | `stores/app.ts` `MAX_TABS`、`App.tsx::guardTabLimit` |
 | 打开文件自动切换目录树 | `App.tsx::openPath` → `setState("rootDir", dirName(path))` |
 | 文件外部变更弹「重载/忽略」 | `watcher.rs`、`App.tsx` 的 `doc-extern-changed` 监听 |
-| 源码/预览/只读三视图，无分屏 | `App.tsx::setView`、`Preview` + `readonly` |
+| 源码 / 编辑（富文本）/ 预览 / 只读四视图，无分屏 | `App.tsx::setView`、`RichEditor.tsx`、`Preview.tsx` + `readonly` |
 | 侧边栏目录树 + 大纲 | `Sidebar.tsx` |
 | 文档内循环查找 + 持续高亮 | `SourceEditor.tsx`（SearchCursor）+ `editor/search.ts` 装饰 |
 | 源码/预览字体字号行高独立 + 持久化 | `SettingsModal`、`stores/app.ts::loadSettings` |

@@ -360,6 +360,14 @@ export default function Toolbar(props: Props) {
             源码
           </button>
           <button
+            classList={{ "view-btn": true, active: props.view === "rich" }}
+            disabled={!props.hasTab}
+            onClick={() => props.onView("rich")}
+            title="富文本编辑模式"
+          >
+            编辑
+          </button>
+          <button
             classList={{ "view-btn": true, active: props.view === "preview" }}
             disabled={!props.hasTab}
             onClick={() => props.onView("preview")}

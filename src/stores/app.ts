@@ -1,4 +1,4 @@
-export type ViewMode = "source" | "preview" | "readonly";
+export type ViewMode = "source" | "rich" | "preview" | "readonly";
 export type DocKind = "md" | "textpack";
 
 export interface Settings {

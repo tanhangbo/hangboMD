@@ -2292,3 +2292,42 @@ body {
   border: 1px solid #a6a6a6;
   box-shadow: inset 0 0 0 1px #fff;
 }
+
+/* ── 编辑模式（富文本 contenteditable） ─────────────────────────── */
+
+.rich-scroll {
+  background: var(--surface);
+}
+
+.rich-body {
+  min-height: 100%;
+  padding-bottom: 40vh;
+  outline: none;
+  caret-color: var(--accent);
+  cursor: text;
+}
+
+.rich-body:focus,
+.rich-body:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.rich-body img.loading {
+  opacity: 0.3;
+}
+
+.rich-body code {
+  cursor: text;
+}
+
+.rich-body a {
+  cursor: pointer;
+}
+
+.rich-body blockquote,
+.rich-body h1,
+.rich-body h2 {
+  /* 编辑态下保留选区可见性 */
+  user-select: text;
+}

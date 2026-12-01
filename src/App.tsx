@@ -8,6 +8,8 @@ import Sidebar from "./components/Sidebar";
 import TabBar from "./components/TabBar";
 import SourceEditor from "./components/SourceEditor";
 import Preview from "./components/Preview";
+import RichEditor from "./components/RichEditor";
+import { richEditor } from "./lib/richBridge";
 import Modal, { type ModalButton } from "./components/Modal";
 import SettingsModal from "./components/SettingsModal";
 import CachePanel from "./components/CachePanel";
@@ -77,6 +79,7 @@ const MENUS: MenuGroup[] = [
     mnemonic: "v",
     entries: [
       { id: "view.source", label: "源码视图" },
+      { id: "view.rich", label: "编辑模式（富文本）" },
       { id: "view.preview", label: "预览视图" },
       { id: "view.readonly", label: "只读视图" },
       { separator: true },
@@ -449,7 +452,9 @@ export default function App() {
     const markup = `![${alt}](tp-cache://${entry.name})`;
     setState("tabs", tabIndex, "names", entry.name, fileName);
     const tab = state.tabs[tabIndex];
-    if (tab && tab.id === state.activeId && tab.view === "source") {
+    if (tab && tab.id === state.activeId && tab.view === "rich" && richEditor()) {
+      richEditor()!.insertMarkdown(markup);
+    } else if (tab && tab.id === state.activeId && tab.view === "source") {
       bridge.insertText(markup);
     } else {
       setState("tabs", tabIndex, "content", (content: string) =>
@@ -497,7 +502,9 @@ export default function App() {
     const markup = `[${fileName}](tp-attach://${uuid}/${fileName})`;
     setState("tabs", tabIndex, "names", entry.name, fileName);
     const tab = state.tabs[tabIndex];
-    if (tab && tab.id === state.activeId && tab.view === "source") {
+    if (tab && tab.id === state.activeId && tab.view === "rich" && richEditor()) {
+      richEditor()!.insertMarkdown(markup);
+    } else if (tab && tab.id === state.activeId && tab.view === "source") {
       bridge.insertText(markup);
     } else {
       setState("tabs", tabIndex, "content", (content: string) =>
@@ -638,19 +645,26 @@ export default function App() {
 
   // ── 视图操作 ──────────────────────────────────────────────────────
 
-  function withSource(fn: () => void) {
+  /** 格式动作：源码视图交给 CodeMirror，富文本视图交给 contenteditable */
+  function format(sourceFn: () => void, richFn: (rich: NonNullable<ReturnType<typeof richEditor>>) => void) {
     const tab = active();
     if (!tab) {
       notify("先新建或打开一个文档");
       return;
     }
+    if (tab.view === "rich") {
+      const rich = richEditor();
+      if (rich) {
+        richFn(rich);
+        return;
+      }
+    }
     if (tab.view === "source") {
-      fn();
+      sourceFn();
       return;
     }
     setView("source");
-    // 等源码编辑器重建完成再落笔
-    window.setTimeout(fn, 140);
+    window.setTimeout(sourceFn, 140);
   }
 
   async function copySelection(cut: boolean) {
@@ -730,22 +744,43 @@ export default function App() {
         if (state.activeId) void closeTab(state.activeId);
         break;
       case "edit.undo":
+        if (active()?.view === "rich" && richEditor()) {
+          richEditor()!.exec("undo");
+          break;
+        }
         bridge.undo();
         break;
       case "edit.redo":
+        if (active()?.view === "rich" && richEditor()) {
+          richEditor()!.exec("redo");
+          break;
+        }
         bridge.redo();
         break;
       case "edit.cut":
+        if (active()?.view === "rich" && richEditor()) {
+          richEditor()!.exec("cut");
+          break;
+        }
         void copySelection(true);
         break;
       case "edit.copy":
+        if (active()?.view === "rich" && richEditor()) {
+          richEditor()!.exec("copy");
+          break;
+        }
         void copySelection(false);
         break;
       case "edit.paste":
+        if (active()?.view === "rich" && richEditor()) {
+          richEditor()!.exec("paste");
+          break;
+        }
         void pasteClipboard();
         break;
       case "edit.selectall":
-        bridge.selectAll();
+        if (active()?.view === "rich" && richEditor()) richEditor()!.selectAll();
+        else bridge.selectAll();
         break;
       case "doc.search":
         if (active()?.view === "source") bridge.openSearch();
@@ -758,49 +793,91 @@ export default function App() {
         void pickAttachment();
         break;
       case "fmt.bold":
-        withSource(() => bridge.wrapSelection("**", "**"));
+        format(
+          () => bridge.wrapSelection("**", "**"),
+          (rich) => rich.exec("bold"),
+        );
         break;
       case "fmt.italic":
-        withSource(() => bridge.wrapSelection("*", "*"));
+        format(
+          () => bridge.wrapSelection("*", "*"),
+          (rich) => rich.exec("italic"),
+        );
         break;
       case "fmt.code":
-        withSource(() => bridge.wrapSelection("`", "`"));
+        format(
+          () => bridge.wrapSelection("`", "`"),
+          (rich) => rich.wrapCode(),
+        );
         break;
       case "fmt.quote":
-        withSource(() => bridge.linePrefix("> "));
+        format(
+          () => bridge.linePrefix("> "),
+          (rich) => rich.formatBlock("blockquote"),
+        );
         break;
       case "fmt.h1":
-        withSource(() => bridge.linePrefix("# "));
+        format(
+          () => bridge.linePrefix("# "),
+          (rich) => rich.formatBlock("h1"),
+        );
         break;
       case "fmt.h2":
-        withSource(() => bridge.linePrefix("## "));
+        format(
+          () => bridge.linePrefix("## "),
+          (rich) => rich.formatBlock("h2"),
+        );
         break;
       case "fmt.ul":
-        withSource(() => bridge.linePrefix("- "));
+        format(
+          () => bridge.linePrefix("- "),
+          (rich) => rich.toggleList("ul"),
+        );
         break;
       case "fmt.ol":
-        withSource(() => bridge.linePrefix("1. "));
+        format(
+          () => bridge.linePrefix("1. "),
+          (rich) => rich.toggleList("ol"),
+        );
         break;
       case "fmt.indent":
-        withSource(() => bridge.indent());
+        format(
+          () => bridge.indent(),
+          (rich) => rich.indent("in"),
+        );
         break;
       case "fmt.outdent":
-        withSource(() => bridge.outdent());
+        format(
+          () => bridge.outdent(),
+          (rich) => rich.indent("out"),
+        );
         break;
       case "fmt.link":
-        withSource(() => bridge.insertText("[](https://)"));
+        format(
+          () => bridge.insertText("[](https://)"),
+          (rich) => rich.makeLink(),
+        );
         break;
       case "fmt.table": {
         const table =
           "| 列 1 | 列 2 | 列 3 |\n| --- | --- | --- |\n| 内容 | 内容 | 内容 |";
-        withSource(() => bridge.insertBlock(table));
+        format(
+          () => bridge.insertBlock(table),
+          (rich) => rich.insertMarkdown(table),
+        );
         break;
       }
       case "fmt.hr":
-        withSource(() => bridge.insertBlock("---"));
+        format(
+          () => bridge.insertBlock("---"),
+          (rich) => rich.insertMarkdown("---"),
+        );
         break;
       case "view.source":
         setView("source");
+        break;
+      case "view.rich":
+        setView("rich");
         break;
       case "view.preview":
         setView("preview");
@@ -822,7 +899,8 @@ export default function App() {
             "Ctrl+W 关闭标签　Ctrl+F 文档内查找",
             "Ctrl+Z 撤销　Ctrl+Y 重做　Ctrl+A 全选",
             "Ctrl+B 加粗　Ctrl+I 斜体",
-            "Tab 缩进　拖入图片即插入　拖入 .md/.textpack 在新标签打开",
+            "编辑模式下 Ctrl+B 加粗、Ctrl+I 斜体、Ctrl+K 插入链接；Tab 缩进",
+            "拖入图片即插入　拖入 .md/.textpack 在新标签打开",
           ].join("\n"),
           [{ label: "知道了", value: "ok" }],
         );
@@ -854,6 +932,7 @@ export default function App() {
     const tab = active();
     if (!tab) return;
     if (tab.view === "source") bridge.jumpToLine(item.line);
+    else if (tab.view === "rich" && richEditor()) richEditor()!.jumpToHeading(item.text);
     else bridge.jumpToHeading(item.text);
   }
 
@@ -889,7 +968,7 @@ export default function App() {
       <MenuBar groups={MENUS} onAction={runAction} />
       <Toolbar
         hasTab={active() !== null}
-        canFormat={active()?.view === "source"}
+        canFormat={active()?.view === "source" || active()?.view === "rich"}
         view={active()?.view ?? null}
         tabsCount={state.tabs.length}
         onAction={runAction}
@@ -948,7 +1027,15 @@ export default function App() {
                     onChange={(value) => handleContent(tab().id, value)}
                   />
                 </Show>
-                <Show when={tab().view !== "source"}>
+                <Show when={tab().view === "rich"}>
+                  <RichEditor
+                    content={tab().content}
+                    settings={state.settings}
+                    onChange={(value) => handleContent(tab().id, value)}
+                    onNotify={notify}
+                  />
+                </Show>
+                <Show when={tab().view === "preview" || tab().view === "readonly"}>
                   <Preview
                     content={tab().content}
                     settings={state.settings}
@@ -971,6 +1058,9 @@ export default function App() {
           <span class="status-right">
             <Show when={active()?.view === "readonly"}>
               <span class="status-chip">只读</span>
+            </Show>
+            <Show when={active()?.view === "rich"}>
+              <span class="status-chip">富文本</span>
             </Show>
             <span class="status-text">{statusText()}</span>
             <span class="status-kind">{active()?.kind === "textpack" ? "TEXTPACK" : "MARKDOWN"}</span>
