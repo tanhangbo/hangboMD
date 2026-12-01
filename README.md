@@ -8,8 +8,10 @@
 
 ## 下载
 
-已编译的 Windows 安装包见 [Releases](https://github.com/tanhangbo/hangboMD/releases)：
-`hangboMD_<版本>_x64-setup.exe`，Windows 10 / 11 x64，依赖 WebView2 Runtime（Win11 自带）。
+目前以源码构建为主，尚未发布预编译安装包。构建方式见下方「快速开始」，
+产物为 `hangboMD_<版本>_x64-setup.exe`（Windows 10 / 11 x64，依赖 WebView2 Runtime，Win11 自带）。
+
+待发布后，安装包会挂在 [Releases](https://github.com/tanhangbo/hangboMD/releases) 页面。
 
 ---
 
