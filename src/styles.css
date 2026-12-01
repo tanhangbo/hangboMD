@@ -2293,41 +2293,83 @@ body {
   box-shadow: inset 0 0 0 1px #fff;
 }
 
-/* ── 编辑模式（富文本 contenteditable） ─────────────────────────── */
+/* ── 编辑模式（Milkdown / ProseMirror） ─────────────────────────── */
 
 .rich-scroll {
   background: var(--surface);
 }
 
-.rich-body {
+.rich-scroll .milkdown {
+  height: 100%;
+}
+
+.rich-scroll .editor {
   min-height: 100%;
   padding-bottom: 40vh;
   outline: none;
   caret-color: var(--accent);
-  cursor: text;
 }
 
-.rich-body:focus,
-.rich-body:focus-visible {
+.rich-scroll .editor:focus,
+.rich-scroll .editor:focus-visible {
   outline: none;
   box-shadow: none;
 }
 
-.rich-body img.loading {
-  opacity: 0.3;
+.rich-scroll .md-html {
+  display: inline;
 }
 
-.rich-body code {
-  cursor: text;
+.rich-scroll .md-html img {
+  max-width: 100%;
+  height: auto;
 }
 
-.rich-body a {
-  cursor: pointer;
+.rich-scroll .img-failed {
+  display: inline-block;
 }
 
-.rich-body blockquote,
-.rich-body h1,
-.rich-body h2 {
-  /* 编辑态下保留选区可见性 */
-  user-select: text;
+.rich-scroll .ProseMirror-gapcursor:after {
+  border-top-color: var(--accent);
+}
+
+/* ── 源码 + 预览双栏 ───────────────────────────────────────────── */
+
+.split-view {
+  height: 100%;
+  display: flex;
+  min-height: 0;
+  background: var(--surface);
+}
+
+.split-pane {
+  flex: 1 1 50%;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.split-divider {
+  flex: 0 0 1px;
+  background: var(--border-strong, #b6bcc6);
+  position: relative;
+}
+
+.split-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0 -3px;
+}
+
+.split-preview .preview-scroll {
+  flex: 1;
+  min-height: 0;
+}
+
+.split-preview .preview-body {
+  max-width: none;
+  padding: 18px 22px 40vh;
+  font-size: 15px;
 }

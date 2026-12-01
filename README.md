@@ -6,60 +6,35 @@
 - 不做主题切换，只有一套基础浅色界面
 - 不针对十万字以上大文档做优化，定位是「快速打开、随手记、可打包带走」
 
-## 下载
-
-目前以源码构建为主，尚未发布预编译安装包。构建方式见下方「快速开始」，
-产物为 `hangboMD_<版本>_x64-setup.exe`（Windows 10 / 11 x64，依赖 WebView2 Runtime，Win11 自带）。
-
-待发布后，安装包会挂在 [Releases](https://github.com/tanhangbo/hangboMD/releases) 页面。
-
 ---
 
 ## 1. 快速开始
 
 ### 环境要求（Windows）
 
-1. **Node.js 18+**（本仓库在 Node 22 上验证过前端构建）与 **pnpm**（依赖以 `pnpm-lock.yaml` 为准）
-2. **Rust stable**（`rustup` 安装）
-3. **C++ 链接器**，二选一：
-   - **MSVC**：Visual Studio Build Tools，安装时勾选「使用 C++ 的桌面开发」
-   - **GNU**（无需管理员权限）：[MinGW-w64](https://github.com/brechtsanders/winlibs_mingw)（UCRT 版）
-     解压后把 `bin` 加入 `PATH`，再执行 `rustup default stable-x86_64-pc-windows-gnu`
-4. **WebView2 Runtime**（Win11 自带；Win10 需装 Evergreen Runtime）
+1. **Node.js 18+**（本仓库在 Node 22 上验证过前端构建）
+2. **Rust**（stable，`rustup` 安装）
+3. **Visual Studio Build Tools**（勾选「使用 C++ 的桌面开发」，提供 MSVC 链接器）
+4. **WebView2 Runtime**（Win11 自带；Win10 需要装 Evergreen Runtime）
 
 ### 命令
 
 ```bash
-pnpm install          # 安装前端依赖
-pnpm tauri dev        # 开发运行（先起 vite:1420，再编译 Rust 并打开窗口）
-pnpm tauri build      # 生成 exe 与安装包，产物在 src-tauri/target/release/
+npm install          # 安装前端依赖
+npm run tauri dev    # 开发运行（会先起 vite:1420，再编译 Rust 并打开窗口）
+npm run tauri build  # 生成安装包 / exe，产物在 src-tauri/target/release/bundle
 ```
 
 只验证前端（不启动 Tauri）：
 
 ```bash
-pnpm run build        # tsc --noEmit + vite build
+npm run build        # tsc --noEmit + vite build
 ```
 
-产物位置：
-
-- 可执行文件：`src-tauri/target/release/hangbo-md.exe`（可直接运行）
-- 安装包：`src-tauri/target/release/bundle/nsis/hangboMD_<版本>_x64-setup.exe`
-
 > 图标：`src-tauri/icons/` 已包含 Windows 需要的 png + ico。若要给 macOS 打包，先用
-> `pnpm tauri icon src-tauri/icons/source.png` 重新生成整套图标（会补 `.icns`）。
+> `npm run tauri icon src-tauri/icons/source.png` 重新生成整套图标（会补 `.icns`）。
 
-首次 `tauri dev` / `tauri build` 会编译全部 Rust 依赖（数分钟），之后增量很快。
-
-### 踩坑提醒
-
-- **版本必须对齐**：`@tauri-apps/api` 与 `tauri` crate、`@tauri-apps/plugin-*` 与 `tauri-plugin-*`
-  crate 必须处于同一主次版本，否则 `tauri build` 会在开头直接拒绝构建。升级时两边一起动。
-- **打包卡在下载 NSIS**：Tauri 会从 GitHub 拉取 NSIS 工具链，网络不稳时容易超时。
-  可手动下载解压到 `%LOCALAPPDATA%\tauri\NSIS\nsis-3.13`，或设置环境变量 `NSIS_PATH`
-  指向包含 `makensis.exe` 的目录（Tauri 2.13+ 支持）。
-- **国内网络**：cargo 建议换镜像（rsproxy、清华源等），否则拉取 crates 极慢；GitHub 直连
-  不稳定时可配合代理下载 NSIS / WiX。
+首次 `tauri dev` 会编译 Rust 依赖（几分钟），之后增量很快。
 
 ---
 
@@ -77,7 +52,7 @@ hangboMD/
 │   │   ├── TabBar.tsx          # 标签栏（30 上限、dirty 圆点）
 │   │   ├── SourceEditor.tsx    # CodeMirror 6 源码视图 + 文档内查找
 │   │   ├── RichEditor.tsx      # 编辑模式：contenteditable 富文本，DOM ⇄ markdown 双向
-│   │   ├── Preview.tsx         # 预览 / 只读视图，解析 tp-cache / tp-attach
+│   │   ├── Preview.tsx         # 预览（双栏右屏用），解析 tp-cache / tp-attach
 │   │   ├── SettingsModal.tsx   # 源码/预览字体、字号、行高
 │   │   ├── CachePanel.tsx      # 资源缓存面板（仅手动清理孤立资源）
 │   │   └── Modal.tsx           # 通用确认弹窗
@@ -171,19 +146,24 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 
 `markdown.ts` 开了 `html: true`，并用 DOMPurify 过滤，允许 `src/width/height`。
 
-### 3.7 编辑模式（富文本）
+## 3.5 编辑模式（WYSIWYG）
 
-源码视图是「改 markdown」，编辑模式是「改排版」：同一份文档在 `contenteditable` 里以渲染结果呈现，
-加粗、标题、列表、引用、链接、插图都直接在版面上操作，切换回源码视图时再序列化成 markdown。
+源码视图是「改 markdown」，编辑模式是「改排版」：同一份文档直接渲染成成品样式，
+加粗、标题、列表、引用、链接、表格、插图都在版面上操作，切回源码视图时再序列化成 markdown。
 
-- 渲染：`renderMarkdown` 的同一套 HTML，字号行高跟随「预览字体」设置
-- 回写：`lib/rich.ts` 用 turndown + GFM 插件，标题/列表/表格/代码块/链接都能还原成 markdown；
-  带 `width`/`height` 的图片按需求写成 `<img src=… width=…>`，中文附件路径不做百分号转义
-- 只在真正发生编辑时回写（脏标记），只是切换视图不会重排你的空行
-- 工具栏格式按钮自动分流：源码视图走 CodeMirror 的命令，编辑模式走 `document.execCommand`
-  （加粗、斜体、标题、列表、引用、缩进、链接、表格、分隔线、撤销重做）
-- 拖拽/粘贴插图、插入附件在编辑模式下同样插入到光标处
-- 已知取舍：表格对齐行会被规整成 `| --- |`（左对齐语义不变）；极复杂的嵌套 HTML 可能被压平
+- 引擎：Milkdown 7（ProseMirror），`@milkdown/kit` 的 commonmark + gfm + listener + history + clipboard + cursor + indent
+- 样式：编辑器根节点沿用预览的 `preview-body` 类，字号/行高/字体跟随「预览字体」设置，视觉与预览一致
+- 回写：`listenerCtx.markdownUpdated` 260ms 防抖 → `normalizeMarkdown()` → 交给外层写回
+- 规整（`lib/markdownFormat.ts`）：无序列表统一 `-`、表格去掉对齐补白并把对齐行收敛成 `| :-- | --- | --: |`、
+  分隔线统一 `---`、代码块内的内容不动 —— 目的是「编辑一处，diff 只有一处」
+- 只在真正发生编辑时回写，切视图不会重排你的空行与换行
+- 工具栏格式按钮分流：源码视图走 CodeMirror 命令，编辑模式走 ProseMirror 命令
+  （加粗、斜体、行内代码、H1/H2、有序/无序列表、引用、缩进、链接、表格、分隔线、撤销重做、全选）
+- 图片：普通 `![](tp-cache://…)` 走 image 节点；带 `width` 的 `<img …>` 由自定义 node view 原样渲染，
+  底部 `src` 异步换成 blob 供显示，节点属性里仍保留 `tp-cache://`，回写不会被改坏
+- 选区为空时点 B/I/代码，会给「接下来输入的字」加格式（ProseMirror stored marks 的行为）
+- 已知取舍：编辑器重排时会把列表 marker、表格列宽对齐这类纯排版细节规范化；
+  归内查找（Ctrl+F）目前只在源码视图提供
 
 ---
 
@@ -194,7 +174,7 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 | 启动快、标签 30 上限并弹窗 | `stores/app.ts` `MAX_TABS`、`App.tsx::guardTabLimit` |
 | 打开文件自动切换目录树 | `App.tsx::openPath` → `setState("rootDir", dirName(path))` |
 | 文件外部变更弹「重载/忽略」 | `watcher.rs`、`App.tsx` 的 `doc-extern-changed` 监听 |
-| 源码 / 编辑（富文本）/ 预览 / 只读四视图，无分屏 | `App.tsx::setView`、`RichEditor.tsx`、`Preview.tsx` + `readonly` |
+| 三种模式：源码 / 源码+预览双栏 / 预览编辑（WYSIWYG） | `App.tsx::setView`、`RichEditor.tsx`、`Preview.tsx` |
 | 侧边栏目录树 + 大纲 | `Sidebar.tsx` |
 | 文档内循环查找 + 持续高亮 | `SourceEditor.tsx`（SearchCursor）+ `editor/search.ts` 装饰 |
 | 源码/预览字体字号行高独立 + 持久化 | `SettingsModal`、`stores/app.ts::loadSettings` |

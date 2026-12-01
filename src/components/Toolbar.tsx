@@ -356,30 +356,25 @@ export default function Toolbar(props: Props) {
             classList={{ "view-btn": true, active: props.view === "source" }}
             disabled={!props.hasTab}
             onClick={() => props.onView("source")}
+            title="只写 markdown"
           >
             源码
+          </button>
+          <button
+            classList={{ "view-btn": true, active: props.view === "split" }}
+            disabled={!props.hasTab}
+            onClick={() => props.onView("split")}
+            title="左边写源码，右边实时预览"
+          >
+            双栏
           </button>
           <button
             classList={{ "view-btn": true, active: props.view === "rich" }}
             disabled={!props.hasTab}
             onClick={() => props.onView("rich")}
-            title="富文本编辑模式"
+            title="在预览上直接改排版"
           >
             编辑
-          </button>
-          <button
-            classList={{ "view-btn": true, active: props.view === "preview" }}
-            disabled={!props.hasTab}
-            onClick={() => props.onView("preview")}
-          >
-            预览
-          </button>
-          <button
-            classList={{ "view-btn": true, active: props.view === "readonly" }}
-            disabled={!props.hasTab}
-            onClick={() => props.onView("readonly")}
-          >
-            只读
           </button>
         </div>
         <Show when={props.tabsCount > 0}>
@@ -390,7 +385,7 @@ export default function Toolbar(props: Props) {
         <Btn
           icon="search"
           title="文档内查找 (Ctrl+F)"
-          disabled={props.view !== "source"}
+          disabled={props.view === "rich"}
           onClick={() => props.onAction("doc.search")}
         />
         <Btn icon="word" title="字体设置" onClick={() => props.onAction("app.settings")} />

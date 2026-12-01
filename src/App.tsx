@@ -78,10 +78,9 @@ const MENUS: MenuGroup[] = [
     label: "视图",
     mnemonic: "v",
     entries: [
-      { id: "view.source", label: "源码视图" },
-      { id: "view.rich", label: "编辑模式（富文本）" },
-      { id: "view.preview", label: "预览视图" },
-      { id: "view.readonly", label: "只读视图" },
+      { id: "view.source", label: "源码模式" },
+      { id: "view.split", label: "源码 + 预览双栏" },
+      { id: "view.rich", label: "预览编辑模式" },
       { separator: true },
       { id: "app.settings", label: "字体设置" },
       { id: "app.cache", label: "资源缓存" },
@@ -645,7 +644,7 @@ export default function App() {
 
   // ── 视图操作 ──────────────────────────────────────────────────────
 
-  /** 格式动作：源码视图交给 CodeMirror，富文本视图交给 contenteditable */
+  /** 格式动作：源码 / 双栏交给 CodeMirror，预览编辑交给 Milkdown */
   function format(sourceFn: () => void, richFn: (rich: NonNullable<ReturnType<typeof richEditor>>) => void) {
     const tab = active();
     if (!tab) {
@@ -659,7 +658,7 @@ export default function App() {
         return;
       }
     }
-    if (tab.view === "source") {
+    if (tab.view === "source" || tab.view === "split") {
       sourceFn();
       return;
     }
@@ -669,8 +668,8 @@ export default function App() {
 
   async function copySelection(cut: boolean) {
     const tab = active();
-    if (!tab || tab.view !== "source") {
-      notify("复制 / 剪切请在源码视图中进行");
+    if (!tab || tab.view === "rich") {
+      notify("复制 / 剪切请在源码或双栏视图中进行");
       return;
     }
     const text = bridge.selectedText();
@@ -879,11 +878,8 @@ export default function App() {
       case "view.rich":
         setView("rich");
         break;
-      case "view.preview":
-        setView("preview");
-        break;
-      case "view.readonly":
-        setView("readonly");
+      case "view.split":
+        setView("split");
         break;
       case "app.settings":
         setShowSettings(true);
@@ -931,9 +927,8 @@ export default function App() {
   function jumpTo(item: OutlineItem) {
     const tab = active();
     if (!tab) return;
-    if (tab.view === "source") bridge.jumpToLine(item.line);
-    else if (tab.view === "rich" && richEditor()) richEditor()!.jumpToHeading(item.text);
-    else bridge.jumpToHeading(item.text);
+    if (tab.view === "source" || tab.view === "split") bridge.jumpToLine(item.line);
+    else if (richEditor()) richEditor()!.jumpToHeading(item.text);
   }
 
   async function pickFile() {
@@ -968,7 +963,7 @@ export default function App() {
       <MenuBar groups={MENUS} onAction={runAction} />
       <Toolbar
         hasTab={active() !== null}
-        canFormat={active()?.view === "source" || active()?.view === "rich"}
+        canFormat={active()?.view !== undefined && active()?.view !== "rich"}
         view={active()?.view ?? null}
         tabsCount={state.tabs.length}
         onAction={runAction}
@@ -1027,19 +1022,34 @@ export default function App() {
                     onChange={(value) => handleContent(tab().id, value)}
                   />
                 </Show>
+                <Show when={tab().view === "split"}>
+                  <div class="split-view">
+                    <div class="split-pane split-source">
+                      <SourceEditor
+                        tabId={tab().id}
+                        content={tab().content}
+                        fontFamily={state.settings.srcFont}
+                        fontSize={state.settings.srcSize}
+                        lineHeight={state.settings.srcLine}
+                        onChange={(value) => handleContent(tab().id, value)}
+                      />
+                    </div>
+                    <div class="split-divider" />
+                    <div class="split-pane split-preview">
+                      <Preview
+                        content={tab().content}
+                        settings={state.settings}
+                        readonly={true}
+                        onNotify={notify}
+                      />
+                    </div>
+                  </div>
+                </Show>
                 <Show when={tab().view === "rich"}>
                   <RichEditor
                     content={tab().content}
                     settings={state.settings}
                     onChange={(value) => handleContent(tab().id, value)}
-                    onNotify={notify}
-                  />
-                </Show>
-                <Show when={tab().view === "preview" || tab().view === "readonly"}>
-                  <Preview
-                    content={tab().content}
-                    settings={state.settings}
-                    readonly={tab().view === "readonly"}
                     onNotify={notify}
                   />
                 </Show>
@@ -1056,8 +1066,8 @@ export default function App() {
             {active()?.path ?? "未命名文档"}
           </span>
           <span class="status-right">
-            <Show when={active()?.view === "readonly"}>
-              <span class="status-chip">只读</span>
+            <Show when={active()?.view === "split"}>
+              <span class="status-chip">双栏</span>
             </Show>
             <Show when={active()?.view === "rich"}>
               <span class="status-chip">富文本</span>
