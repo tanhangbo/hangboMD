@@ -209,9 +209,18 @@ export default function RichEditor(props: Props) {
           return true;
         });
         if (target === null) return;
-        const selection = TextSelection.near(view.state.doc.resolve(target + 1));
-        view.dispatch(view.state.tr.setSelection(selection).scrollIntoView());
+        const headingPos = target + 1;
+        const selection = TextSelection.near(view.state.doc.resolve(headingPos));
+        view.dispatch(view.state.tr.setSelection(selection));
         view.focus();
+        // ProseMirror 的 scrollIntoView 在嵌套滚动容器里不保证生效，这里自己算位置
+        window.requestAnimationFrame(() => {
+          const anchor = view.domAtPos(headingPos).node;
+          const el = (anchor.nodeType === 1 ? anchor : anchor.parentElement) as HTMLElement | null;
+          if (!el) return;
+          const offset = el.getBoundingClientRect().top - hostEl.getBoundingClientRect().top;
+          hostEl.scrollTop = Math.max(0, hostEl.scrollTop + offset - 8);
+        });
       });
     },
   };
