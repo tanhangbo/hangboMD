@@ -87,7 +87,7 @@ hangboMD/
 | --- | --- | --- |
 | 编辑中的 `.md` | `![alt](tp-cache://<uuid>.png)` / `[a.pdf](tp-attach://<uuid>/a.pdf)` | 全局缓存目录 |
 | 编辑中的 `.textpack`（内存） | 同上 | 全局缓存目录 |
-| `.textpack` 包内的 `main.md` | `![alt](assets/<文件名>)` | 包内 `assets/` |
+| `.textpack` 包内的 `text.md` | `![alt](assets/<文件名>)` | 包内 `assets/` |
 | 普通 `.md` 存盘 | 仍是 `tp-cache://...` | 仍在全局缓存（不会导出 assets） |
 
 也就是说：**打开** textpack 时，包内相对路径会被改写成 `tp-*` 协议；**保存** textpack 时，
@@ -96,15 +96,16 @@ hangboMD/
 ### 3.2 textpack 格式
 
 ```
-main.md            # 主文档（UTF-8）
+text.md            # 主文档（UTF-8，TextPack 规范名）
 manifest.json      # 简易清单
+info.json   # TextPack 规范要求的根级元数据（小写，MarkText 等按此校验）
 assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追加 -2
 ```
 
 ```json
 {
   "version": 1,
-  "main": "main.md",
+  "main": "text.md",
   "resources": [
     { "path": "assets/cover.png", "name": "cover.png", "uuid": "…", "kind": "image" },
     { "path": "assets/需求.pdf", "name": "需求.pdf", "uuid": "…", "kind": "file" }
@@ -147,7 +148,7 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
   `<img src="…" alt="…" width="N">`，本来就是 `<img>` 的只改 / 补 `width`。编辑模式和双栏预览都能拖
 - 预览仍然按原始 HTML 渲染（`html: true` + DOMPurify 放行 `src/width/height`）
 
-### 3.7 保存与资源打包
+### 3.7 保存与资源打包（TextPack 规范兼容）
 
 - 文档里出现 `tp-cache://` / `tp-attach://` 时，保存会先问一句「保存为 TextPack」：
   TextPack 才能把图片附件一起带走，只存 `.md` 就只有文本；取消则不写盘
@@ -156,6 +157,8 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 - 打包时后端会再扫一遍正文：前端清单漏传、或富文本把协议写成 `tp-cache\://` 的，都会自动补进 `assets/`，
   保证 zip 里 `assets/` 不会出现「有目录没文件」的情况；打包完会回报资源个数与总字节数
 - 校验：打包后若正文里仍残留 `tp-cache://` / `tp-attach://`，直接判失败、不覆盖原文件
+- 包结构按 TextBundle/TextPack 规范写：根目录 `info.json`（小写）+ `text.md` + `assets/`，MarkText、Bear、Ulysses 这类按规范校验的工具可以直接打开；额外多一个 `manifest.json` 存 uuid 映射，规范工具会忽略
+- 反向兼容：打开别家生成的 `.textpack`（`info.json` + `text.md` + `assets/`）时，会自动跳过 `info.json`，不把它当资源塞进缓存
 
 ### 3.8 编辑模式（WYSIWYG）
 

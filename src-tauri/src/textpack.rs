@@ -38,6 +38,10 @@ pub struct PackItem {
     pub entry: Option<String>,
 }
 
+/// TextBundle/TextPack 规范：根目录 info.json（小写）+ text.md + assets/
+const MAIN_ENTRY: &str = "text.md";
+const INFO_ENTRY: &str = "info.json";
+
 #[derive(Serialize)]
 pub struct PackSummary {
     pub resources: usize,
@@ -107,6 +111,8 @@ fn unpack(app: &tauri::AppHandle, path: &Path) -> Result<OpenedDoc, String> {
     // 3. 主 md
     let main_entry = if !manifest.main.is_empty() && names.iter().any(|n| n == &manifest.main) {
         manifest.main.clone()
+    } else if names.iter().any(|n| n == MAIN_ENTRY) {
+        MAIN_ENTRY.to_string()
     } else if names.iter().any(|n| n == "main.md") {
         "main.md".to_string()
     } else {
@@ -128,7 +134,10 @@ fn unpack(app: &tauri::AppHandle, path: &Path) -> Result<OpenedDoc, String> {
     let mut resources = Vec::new();
     let others: Vec<String> = names
         .iter()
-        .filter(|n| *n != &main_entry && *n != "manifest.json")
+        .filter(|n| {
+            let lower = n.to_lowercase();
+            *n != &main_entry && lower != "manifest.json" && lower != INFO_ENTRY
+        })
         .cloned()
         .collect();
 
@@ -229,7 +238,7 @@ pub fn pack(
     let mut writer = ZipWriter::new(file);
     writer
         .start_file(
-            "main.md",
+            MAIN_ENTRY,
             SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
         )
         .map_err(|e| e.to_string())?;
@@ -237,9 +246,25 @@ pub fn pack(
         .write_all(body.as_bytes())
         .map_err(|e| e.to_string())?;
 
+    // TextPack 规范要求的根级 info.json（必须小写，MarkText 等按此校验）
+    let info = serde_json::json!({
+        "version": 2,
+        "type": "net.daringfireball.markdown",
+        "transient": false
+    });
+    writer
+        .start_file(
+            INFO_ENTRY,
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated),
+        )
+        .map_err(|e| e.to_string())?;
+    writer
+        .write_all(info.to_string().as_bytes())
+        .map_err(|e| e.to_string())?;
+
     let manifest = Manifest {
         version: 1,
-        main: "main.md".to_string(),
+        main: MAIN_ENTRY.to_string(),
         resources: manifest_res,
     };
     let manifest_text =
@@ -252,6 +277,14 @@ pub fn pack(
         .map_err(|e| e.to_string())?;
     writer
         .write_all(manifest_text.as_bytes())
+        .map_err(|e| e.to_string())?;
+
+    // 即使没有资源也保留 assets/ 目录，TextBundle 规范和 MarkText 都按这个位置找图
+    writer
+        .add_directory(
+            "assets",
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+        )
         .map_err(|e| e.to_string())?;
 
     for (entry, bytes) in &plan {
@@ -270,7 +303,7 @@ pub fn pack(
     }
 
     // 校验临时包：条目数 + 每个条目可完整读出 + 大小一致
-    verify(&tmp, plan.len() + 2, &plan)?;
+    verify(&tmp, plan.len() + 4, &plan)?;
 
     let total_bytes = plan.iter().map(|(_, bytes)| bytes.len() as u64).sum();
 
