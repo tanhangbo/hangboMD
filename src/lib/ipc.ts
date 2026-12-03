@@ -12,6 +12,14 @@ export interface CacheEntry {
   size: number;
 }
 
+export interface LocalImageResult {
+  src: string;
+  path: string;
+  mime: string;
+  data: string;
+  error: string;
+}
+
 export interface CacheData {
   mime: string;
   data: string;
@@ -68,6 +76,8 @@ export const api = {
   storeImageBase64: (data: string, ext: string) =>
     invoke<CacheEntry>("store_image_base64", { data, ext }),
   fetchRemoteImage: (url: string) => invoke<CacheEntry>("fetch_remote_image", { url }),
+  loadLocalImages: (docPath: string, srcs: string[]) =>
+    invoke<LocalImageResult[]>("load_local_images", { docPath, srcs }),
   cacheRead: (name: string) => invoke<CacheData>("cache_read", { name }),
   cacheList: () => invoke<CacheItem[]>("cache_list"),
   cachePath: (name: string) => invoke<string>("cache_path", { name }),

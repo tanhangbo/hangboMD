@@ -20,6 +20,8 @@ import SplitView from "./components/SplitView";
 import { api, type CacheEntry, type OpenedDoc } from "./lib/ipc";
 import { bridge } from "./lib/bridge";
 import { extractOutline, type OutlineItem } from "./lib/outline";
+import { clearRemoteError, setRemoteError } from "./lib/remoteStatus";
+import { loadLocalImages, localSrcsOf } from "./lib/localImages";
 import { rewriteImageWidth } from "./lib/markdownImages";
 import {
   buildPackItems,
@@ -36,7 +38,7 @@ import {
   type ViewMode,
 } from "./stores/app";
 
-function buildMenus(paper: boolean): MenuGroup[] {
+function buildMenus(paper: boolean, paperWidth: number): MenuGroup[] {
   return [
   {
     label: "文件",
@@ -85,7 +87,11 @@ function buildMenus(paper: boolean): MenuGroup[] {
       { id: "view.split", label: "源码 + 预览双栏" },
       { id: "view.rich", label: "预览编辑模式" },
       { separator: true },
-      { id: "view.paper", label: "纸张视图（页边 + 阴影）", checked: paper },
+      { id: "view.paper", label: "编辑模式 Word 纸张（页边 + 阴影）", checked: paper },
+      { id: "view.paper.narrow", label: "纸张宽度：窄 (680)", checked: paperWidth === 680 },
+      { id: "view.paper.std", label: "纸张宽度：标准 (820)", checked: paperWidth === 820 },
+      { id: "view.paper.wide", label: "纸张宽度：宽 (1040)", checked: paperWidth === 1040 },
+      { id: "view.paper.full", label: "纸张宽度：铺满", checked: paperWidth === 0 },
       { separator: true },
       { id: "app.settings", label: "字体设置" },
       { id: "app.cache", label: "资源缓存" },
@@ -235,6 +241,8 @@ export default function App() {
       publishRefsFor(tab);
       // 打开就先把外链图片拉到本地缓存，预览不再依赖网络
       void pullRemoteImages(tab.id);
+      // 同时解析文档里的本地图片（相对路径 / 绝对路径 / file://）
+      void loadLocalImages(tab.id, tab.path ?? "", tab.content);
     } catch (err) {
       await ask("打开失败", String(err), [{ label: "知道了", value: "ok" }]);
     }
@@ -321,6 +329,15 @@ export default function App() {
 
     // TextPack 要能离线带走，先把正文里还挂着的外链图片下载进缓存
     if (kind === "textpack") {
+      // 本地文件图片也要收进缓存，否则打包里只有相对路径
+      const absorbed = await absorbLocalImages(content, tab.path ?? "");
+      content = absorbed.content;
+      if (absorbed.missing.length > 0) {
+        const first = absorbed.missing[0];
+        const left = absorbed.missing.length;
+        notify(`有 ${left} 张本地图片没能读进来：${first.path}（${first.reason}）`);
+      }
+
       const pending = remoteUrlsOf(content).length;
       if (pending > 0) {
         notify(`正在下载 ${pending} 张外链图片…`);
@@ -462,33 +479,101 @@ export default function App() {
     window.clearTimeout(remoteTimers.get(id));
     remoteTimers.set(
       id,
-      window.setTimeout(() => void pullRemoteImages(id), 500),
+      window.setTimeout(() => {
+        void pullRemoteImages(id);
+        const tab = state.tabs.find((item) => item.id === id);
+        if (tab) void loadLocalImages(id, tab.path ?? "", tab.content);
+      }, 500),
     );
   }
 
-  function replaceRemote(content: string, url: string, replacement: string): string {
-    const escaped = url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // markdown 图片：![alt](url) —— 只换 URL，保留 alt
-    let next = content.replace(
-      new RegExp(`!\\[[^\\]]*\\]\\(\\s*<?${escaped}>?\\s*\\)`, "g"),
-      (match) => match.replace(url, replacement),
-    );
-    // HTML 图片：<img … src="url" …>
-    next = next.replace(
-      new RegExp(`<img[^>]*\\bsrc=["']${escaped}["'][^>]*>`, "gi"),
-      (match) => match.replace(url, replacement),
-    );
+  /** 把正文里指向本地文件的图片换进全局缓存，textpack 才能把它们打进 assets */
+  async function absorbLocalImages(
+    content: string,
+    docPath: string,
+  ): Promise<{ content: string; missing: { path: string; reason: string }[] }> {
+    const srcs = localSrcsOf(content);
+    if (srcs.length === 0) return { content, missing: [] };
+    const results = await api.loadLocalImages(docPath, srcs).catch(() => []);
+    let next = content;
+    const missing: { path: string; reason: string }[] = [];
+    for (const src of srcs) {
+      const hit = results.find((item) => item.src === src);
+      if (!hit || hit.error || !hit.data) {
+        missing.push({ path: hit?.path || src, reason: hit?.error || "读取失败" });
+        continue;
+      }
+      const ext = (hit.path.split(".").pop() || "png").toLowerCase();
+      try {
+        const entry = await api.storeImageBase64(hit.data, ext);
+        next = replaceImageSrc(next, src, `tp-cache://${entry.name}`);
+      } catch (err) {
+        missing.push({ path: hit.path, reason: String(err) });
+      }
+    }
+    return { content: next, missing };
+  }
+
+  function replaceImageSrc(content: string, src: string, replacement: string): string {
+    const variants = [src, src.replace(/\\/g, "/"), encodeURI(src)];
+    let next = content;
+    for (const variant of variants) {
+      if (!variant) continue;
+      const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      next = next.replace(
+        new RegExp(`!\\[[^\\]]*\\]\\(\\s*<?${escaped}>?\\s*\\)`, "g"),
+        (match) => match.replace(variant, replacement),
+      );
+      next = next.replace(
+        new RegExp(`<img[^>]*\\bsrc=["']${escaped}["'][^>]*>`, "gi"),
+        (match) => match.replace(variant, replacement),
+      );
+    }
     return next;
+  }
+
+  function replaceRemote(content: string, url: string, replacement: string): string {
+    // 协议相对地址（//cdn…）与完整地址都要能替换到
+    const variants = [
+      url,
+      url.replace(/^https?:/i, ""),
+      // HTML 里常见的 &amp; 转义写法
+      url.replace(/&/g, "&amp;"),
+    ];
+    let next = content;
+    for (const variant of variants) {
+      if (!variant) continue;
+      const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      // markdown 图片：![alt](url) —— 只换 URL，保留 alt
+      next = next.replace(
+        new RegExp(`!\\[[^\\]]*\\]\\(\\s*<?${escaped}>?\\s*\\)`, "g"),
+        (match) => match.replace(variant, replacement),
+      );
+      // HTML 图片：<img … src="url" …>
+      next = next.replace(
+        new RegExp(`<img[^>]*\\bsrc=["']${escaped}["'][^>]*>`, "gi"),
+        (match) => match.replace(variant, replacement),
+      );
+    }
+    return next;
+  }
+
+  function normalizeRemoteUrl(url: string): string {
+    return url.startsWith("//") ? `https:${url}` : url;
   }
 
   /** 正文里的外链图片地址（markdown 语法 + <img src>） */
   function remoteUrlsOf(content: string): string[] {
     const urls = new Set<string>();
-    for (const match of content.matchAll(/!\[[^\]]*\]\(\s*<?(https?:\/\/[^)\s>]+)>?/g)) {
-      urls.add(match[1]);
+    for (const match of content.matchAll(
+      /!\[[^\]]*\]\(\s*<?((?:https?:)?\/\/[^)\s>]+)>?/g,
+    )) {
+      urls.add(normalizeRemoteUrl(match[1]));
     }
-    for (const match of content.matchAll(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/gi)) {
-      urls.add(match[1]);
+    for (const match of content.matchAll(
+      /<img[^>]+src=["']((?:https?:)?\/\/[^"']+)["']/gi,
+    )) {
+      urls.add(normalizeRemoteUrl(match[1]));
     }
     return [...urls];
   }
@@ -504,6 +589,7 @@ export default function App() {
     const urls = remoteUrlsOf(tab.content);
     let failed = 0;
     let downloaded = 0;
+    let firstError = "";
 
     for (const url of urls) {
       const key = `${tabId}::${url}`;
@@ -525,10 +611,21 @@ export default function App() {
         remoteSeen.set(key, "done");
         lastEdit.set(tabId, Date.now());
         downloaded += 1;
-      } catch {
-        // 失败：保留原始 http 链接，预览里给可点重试的占位卡
+        clearRemoteError(url);
+      } catch (err) {
+        // 失败：保留原始 http 链接，预览里给可点重试的提示
         remoteSeen.set(key, "failed");
         failed += 1;
+        if (!firstError) {
+          let host = url;
+          try {
+            host = new URL(url).host;
+          } catch {
+            /* 保留原串 */
+          }
+          firstError = `${host}：${String(err)}`;
+          setRemoteError(url, `${host}：${String(err)}`);
+        }
       }
     }
 
@@ -536,14 +633,18 @@ export default function App() {
       notify(`已把 ${downloaded} 张外链图片下载到本地缓存`);
       scheduleRefs(tabId);
     }
+    if (failed > 0 && firstError && force) {
+      // 手动重试才把具体原因说出来，打开文档时只静默保留原链接
+      notify(`外链图片下载失败 ${failed} 张 · ${firstError}`);
+    }
     return failed;
   }
 
   /** 预览里点「重试下载」：清掉失败记录，重新拉一次 */
   async function retryRemoteImage(tabId: string, url: string) {
     remoteSeen.delete(`${tabId}::${url}`);
-    const failed = await pullRemoteImages(tabId, true);
-    if (failed > 0) notify("仍有外链图片下载失败，检查网络或原始链接是否失效");
+    // 成功/失败的提示都由 pullRemoteImages 负责，失败会带上具体原因
+    await pullRemoteImages(tabId, true);
   }
 
   // ── 插图 ──────────────────────────────────────────────────────────
@@ -1041,7 +1142,18 @@ export default function App() {
         break;
       case "view.paper":
         setState("settings", "paper", (value: boolean) => !value);
+        persistSettings(state.settings);
         break;
+      case "view.paper.narrow":
+      case "view.paper.std":
+      case "view.paper.wide":
+      case "view.paper.full": {
+        const presets: Record<string, number> = { narrow: 680, std: 820, wide: 1040, full: 0 };
+        setState("settings", "paperWidth", presets[id.split(".")[2]]);
+        setState("settings", "paper", true);
+        persistSettings(state.settings);
+        break;
+      }
       case "app.settings":
         setShowSettings(true);
         break;
@@ -1086,6 +1198,36 @@ export default function App() {
     lastEdit.set(tabId, Date.now());
   }
 
+  /** 拖动纸边改宽度：纸居中，所以边缘移动 1px 等于宽度变化 2px */
+  function beginPaperResize(event: PointerEvent, side: "left" | "right") {
+    if (!state.settings.paper || state.settings.paperWidth === 0) return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth = state.settings.paperWidth || 820;
+    const direction = side === "right" ? 2 : -2;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const next = Math.round(
+        Math.min(1400, Math.max(520, startWidth + (moveEvent.clientX - startX) * direction)),
+      );
+      setState("settings", "paperWidth", next);
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      document.body.classList.remove("resizing-paper");
+      persistSettings(state.settings);
+    };
+    document.body.classList.add("resizing-paper");
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  }
+
+  function resetPaperWidth() {
+    setState("settings", "paperWidth", 820);
+    persistSettings(state.settings);
+  }
+
   function setView(view: ViewMode) {
     const tab = active();
     if (!tab) return;
@@ -1128,7 +1270,10 @@ export default function App() {
 
   return (
     <div class="app" classList={{ paper: state.settings.paper }}>
-      <MenuBar groups={buildMenus(state.settings.paper)} onAction={runAction} />
+      <MenuBar
+        groups={buildMenus(state.settings.paper, state.settings.paperWidth)}
+        onAction={runAction}
+      />
       <Toolbar
         hasTab={active() !== null}
         canFormat={active()?.view !== undefined && active()?.view !== "rich"}
@@ -1202,13 +1347,37 @@ export default function App() {
                   />
                 </Show>
                 <Show when={tab().view === "rich"}>
+                  <div
+                    class="rich-stage"
+                    classList={{ full: state.settings.paperWidth === 0 }}
+                    style={{
+                      "--tp-paper-w":
+                        state.settings.paperWidth === 0
+                          ? "100%"
+                          : `${state.settings.paperWidth}px`,
+                    }}
+                  >
+                    <div
+                      class="paper-resize left"
+                      title="拖动调整纸宽，双击恢复标准宽度"
+                      onPointerDown={(event) => beginPaperResize(event, "left")}
+                      onDblClick={resetPaperWidth}
+                    />
+                    <div
+                      class="paper-resize right"
+                      title="拖动调整纸宽，双击恢复标准宽度"
+                      onPointerDown={(event) => beginPaperResize(event, "right")}
+                      onDblClick={resetPaperWidth}
+                    />
                   <RichEditor
+                    tabId={tab().id}
                     content={tab().content}
                     settings={state.settings}
                     onChange={(value) => handleContent(tab().id, value)}
                     onNotify={notify}
                     onRetryImage={(url) => void retryRemoteImage(tab().id, url)}
                   />
+                  </div>
                 </Show>
               </>
             )}

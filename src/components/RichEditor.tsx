@@ -25,6 +25,7 @@ import { redo, undo } from "@milkdown/kit/prose/history";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { cacheUrl } from "../lib/cache";
 import { attachImageTools } from "../lib/imageTools";
+import { isLocalSrc, localImage } from "../lib/localImages";
 import { api } from "../lib/ipc";
 import { normalizeMarkdown } from "../lib/markdownFormat";
 import { registerRichEditor } from "../lib/richBridge";
@@ -32,6 +33,7 @@ import type { Settings } from "../stores/app";
 import "@milkdown/kit/prose/view/style/prosemirror.css";
 
 interface Props {
+  tabId: string;
   content: string;
   settings: Settings;
   onChange: (value: string) => void;
@@ -40,7 +42,7 @@ interface Props {
 }
 
 /** 自定义协议图片在编辑器里换成 blob，原始地址仍留在节点属性里，不被写坏 */
-async function hydrateImages(root: HTMLElement) {
+async function hydrateImages(root: HTMLElement, tabId: string) {
   const images = Array.from(root.querySelectorAll<HTMLImageElement>('img[src^="tp-cache://"]'));
   await Promise.all(
     images.map(async (img) => {
@@ -61,6 +63,32 @@ async function hydrateImages(root: HTMLElement) {
       }
     }),
   );
+
+  // 本地文件图片：把 `images/a.png` / `C:\Pics\a.png` 换成解析出来的 blob
+  const locals = Array.from(root.querySelectorAll<HTMLImageElement>("img")).filter((img) => {
+    const raw = img.dataset.tpSrc ?? img.getAttribute("src") ?? "";
+    // 必须挡掉已处理过的：这里改 src 会触发外层 MutationObserver(src)，
+    // 不设标记会自己触发自己，直接把主线程打死。
+    return isLocalSrc(raw) && img.dataset.tpLocal !== "1";
+  });
+  for (const img of locals) {
+    const raw = img.dataset.tpSrc ?? img.getAttribute("src") ?? "";
+    const info = localImage(tabId, raw);
+    if (info?.url) {
+      img.dataset.tpSrc = raw;
+      img.dataset.tpLocal = "1";
+      img.dataset.localPath = info.path;
+      img.title = `本地图片：${info.path}`;
+      if (img.getAttribute("src") !== info.url) img.src = info.url;
+    } else if (info?.error) {
+      img.dataset.tpLocal = "1";
+      img.dataset.tpSrc = raw;
+      img.dataset.localPath = info.path;
+      img.classList.add("img-broken-local");
+      img.title = `本地图片读取失败：${info.path} · ${info.error}`;
+    }
+    // 还没解析完：什么都别改，等解析回来后的下一次 hydrate
+  }
 }
 
 export default function RichEditor(props: Props) {
@@ -173,7 +201,7 @@ export default function RichEditor(props: Props) {
       if (!editor) return;
       editor.action(insert(md));
       scheduleEmit();
-      window.setTimeout(() => void hydrateImages(hostEl), 150);
+      window.setTimeout(() => void hydrateImages(hostEl, props.tabId), 150);
     },
     insertImage: (src: string) => {
       if (!editor) return;
@@ -185,7 +213,7 @@ export default function RichEditor(props: Props) {
         view.focus();
       });
       scheduleEmit();
-      window.setTimeout(() => void hydrateImages(hostEl), 150);
+      window.setTimeout(() => void hydrateImages(hostEl, props.tabId), 150);
     },
     selectedText: (): string => {
       if (!editor) return "";
@@ -238,7 +266,7 @@ export default function RichEditor(props: Props) {
         }
         view.dispatch(tr);
       });
-      window.setTimeout(() => void hydrateImages(hostEl), 80);
+      window.setTimeout(() => void hydrateImages(hostEl, props.tabId), 80);
       scheduleEmit();
     },
     jumpToHeading: (text: string) => {
@@ -278,7 +306,7 @@ export default function RichEditor(props: Props) {
     let node = initial;
     const render = (value: string) => {
       dom.innerHTML = value;
-      void hydrateImages(dom);
+      void hydrateImages(dom, props.tabId);
     };
     render(node.attrs.value);
     return {
@@ -358,7 +386,7 @@ export default function RichEditor(props: Props) {
       if (props.content !== lastEmitted) {
         lastEmitted = props.content;
         created.action(replaceAll(props.content, true));
-        void hydrateImages(hostEl);
+        void hydrateImages(hostEl, props.tabId);
       }
       const unregister = registerRichEditor(handle);
       created.action((ctx) => {
@@ -367,7 +395,7 @@ export default function RichEditor(props: Props) {
         view.dom.style.fontSize = `${Math.round(props.settings.prevSize)}px`;
         view.dom.style.lineHeight = String(props.settings.prevLine);
       });
-      void hydrateImages(hostEl);
+      void hydrateImages(hostEl, props.tabId);
 
       detachImageTools = attachImageTools(hostEl, {
         onResize: (src, width) => handle.resizeImage(src, width),
@@ -375,7 +403,7 @@ export default function RichEditor(props: Props) {
       });
 
       observer = new MutationObserver(() => {
-        void hydrateImages(hostEl);
+        void hydrateImages(hostEl, props.tabId);
       });
       observer.observe(hostEl, { childList: true, subtree: true, attributeFilter: ["src"] });
 

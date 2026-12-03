@@ -1,0 +1,134 @@
+/**
+ * 本地图片：文档里写 `![](images/a.png)`、`![](C:\Pics\a.png)`、`file:///…`
+ * 时按文档所在目录解析成绝对路径，读成 blob URL 显示。原始 markdown 一个字都不改。
+ */
+import { api } from "./ipc";
+
+export interface LocalImageInfo {
+  path: string;
+  url?: string;
+  error?: string;
+}
+
+const store = new Map<string, Map<string, LocalImageInfo>>();
+const loaded = new Map<string, Set<string>>();
+const inflight = new Map<string, Promise<void>>();
+
+const SKIP = /^(tp-cache:|tp-attach:|https?:|data:|blob:|#|\/\/)/i;
+
+function tidy(src: string): string {
+  return src.trim().replace(/^<|>$/g, "");
+}
+
+/**
+ * 统一成可比较的键：markdown-it 会把反斜杠转成 %5C（`C:\Users\a.png` → `C:%5CUsers%5Ca.png`），
+ * 正文里却是原始反斜杠，两边必须归一化才能对上。
+ */
+export function keyOf(src: string): string {
+  const value = tidy(src);
+  try {
+    // 中文目录、反斜杠、空格都会被编码成 %XX，整串解回来才能和正文对上
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
+/** 判断是不是需要按本地路径解析的图片地址 */
+export function isLocalSrc(src: string): boolean {
+  const value = keyOf(src);
+  if (!value || SKIP.test(value)) return false;
+  if (/^file:/i.test(value)) return true;
+  // 绝对路径（C:\ / C:/）与相对路径（./ ../ images/ 或裸文件名）
+  return /^([a-zA-Z]:[\\/]|\/|\.{0,2}\/)/.test(value) || /\.(png|jpe?g|gif|webp|bmp|svg|ico|avif)(\?.*)?$/i.test(value);
+}
+
+/** 正文里所有本地图片地址（markdown 语法 + <img src>），去重 */
+export function localSrcsOf(content: string): string[] {
+  const out = new Set<string>();
+  for (const match of content.matchAll(/!\[[^\]]*\]\(\s*(<[^>]*>|[^)\s>]+)/g)) {
+    const src = keyOf(match[1]);
+    if (isLocalSrc(src)) out.add(src);
+  }
+  for (const match of content.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)) {
+    const src = keyOf(match[1]);
+    if (isLocalSrc(src)) out.add(src);
+  }
+  return [...out];
+}
+
+function bucket(tabId: string): Map<string, LocalImageInfo> {
+  let map = store.get(tabId);
+  if (!map) {
+    map = new Map();
+    store.set(tabId, map);
+  }
+  return map;
+}
+
+function base64ToBlob(b64: string, mime: string): Blob {
+  const binary = atob(b64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: mime || "application/octet-stream" });
+}
+
+/** 解析并加载正文里的本地图片，返回加载失败的数量 */
+export async function loadLocalImages(
+  tabId: string,
+  docPath: string,
+  content: string,
+  force = false,
+): Promise<number> {
+  const pending = localSrcsOf(content).filter((src) => {
+    if (force) {
+      const known = bucket(tabId).get(src);
+      return !known?.url;
+    }
+    return !loaded.get(tabId)?.has(src);
+  });
+  if (pending.length === 0) return 0;
+
+  const running = inflight.get(tabId);
+  if (running) await running.catch(() => undefined);
+
+  const task = (async () => {
+    const results = await api.loadLocalImages(docPath, pending).catch(() => []);
+    const map = bucket(tabId);
+    let done = loaded.get(tabId);
+    if (!done) {
+      done = new Set<string>();
+      loaded.set(tabId, done);
+    }
+    for (const src of pending) {
+      const hit = results.find((item) => item.src === src);
+      if (!hit) continue;
+      done.add(src);
+      if (hit.error) {
+        map.set(src, { path: hit.path || src, error: hit.error });
+        continue;
+      }
+      map.set(src, { path: hit.path, url: URL.createObjectURL(base64ToBlob(hit.data, hit.mime)) });
+    }
+  })();
+
+  inflight.set(tabId, task);
+  try {
+    await task;
+  } finally {
+    inflight.delete(tabId);
+  }
+  const map = bucket(tabId);
+  return pending.filter((src) => map.get(src)?.error).length;
+}
+
+export function localImage(tabId: string, src: string): LocalImageInfo | undefined {
+  return store.get(tabId)?.get(keyOf(src));
+}
+
+export function forgetLocalImages(tabId: string): void {
+  const map = store.get(tabId);
+  map?.forEach((info) => info.url && URL.revokeObjectURL(info.url));
+  store.delete(tabId);
+  loaded.delete(tabId);
+}

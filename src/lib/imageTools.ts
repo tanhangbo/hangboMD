@@ -34,20 +34,28 @@ export function attachImageTools(container: HTMLElement, options: ImageToolsOpti
     const box = owner.createElement("div");
     box.className = "img-info-bubble";
     const cacheName = cacheNameOf(rawSrc);
+    const localPath = img.dataset.localPath;
 
     const title = owner.createElement("div");
     title.className = "img-info-title";
-    title.textContent = cacheName ? "本地缓存图片" : "外链图片（尚未落盘）";
+    title.textContent = localPath
+      ? "本地文件图片"
+      : cacheName
+        ? "本地缓存图片"
+        : "外链图片（尚未落盘）";
     box.appendChild(title);
 
-    const name = owner.createElement("div");
-    name.className = "img-info-line";
-    name.textContent = cacheName ?? rawSrc;
-    box.appendChild(name);
+    // 绝对路径时路径本身就够用，不重复显示两行
+    if (!(localPath && localPath === rawSrc)) {
+      const name = owner.createElement("div");
+      name.className = "img-info-line";
+      name.textContent = cacheName ?? rawSrc;
+      box.appendChild(name);
+    }
 
     const path = owner.createElement("div");
     path.className = "img-info-path";
-    path.textContent = "路径查询中…";
+    path.textContent = localPath ?? "路径查询中…";
     box.appendChild(path);
 
     owner.body.appendChild(box);
@@ -59,7 +67,9 @@ export function attachImageTools(container: HTMLElement, options: ImageToolsOpti
     box.style.left = `${left}px`;
     box.style.top = `${fitsBelow ? below : Math.max(8, rect.top - height - 6)}px`;
 
-    if (cacheName && options.resolvePath) {
+    if (localPath) {
+      // 已经在本地磁盘上，不用再查
+    } else if (cacheName && options.resolvePath) {
       void options
         .resolvePath(cacheName)
         .then((full) => {

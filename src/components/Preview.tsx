@@ -7,9 +7,12 @@ import { renderMarkdown } from "../lib/markdown";
 import { slugify } from "../lib/outline";
 import { attachmentCacheName } from "../lib/textpack";
 import { bridge } from "../lib/bridge";
+import { remoteError } from "../lib/remoteStatus";
+import { isLocalSrc, localImage } from "../lib/localImages";
 import type { Settings } from "../stores/app";
 
 interface Props {
+  tabId: string;
   content: string;
   settings: Settings;
   readonly: boolean;
@@ -30,10 +33,24 @@ function remotePending(url: string, retry?: (url: string) => void): HTMLElement 
   const box = document.createElement("div");
   box.className = "img-failed img-remote";
 
+  const wrap = document.createElement("div");
+  wrap.className = "img-remote-text";
+
   const text = document.createElement("span");
   const short = url.length > 72 ? `${url.slice(0, 72)}…` : url;
   text.textContent = `外链图片未落到本地：${short}`;
-  box.appendChild(text);
+  wrap.appendChild(text);
+
+  const reason = remoteError(url) || remoteError(url.startsWith("//") ? `https:${url}` : url);
+  if (reason) {
+    const why = document.createElement("span");
+    why.className = "img-why";
+    const trimmed = reason.length > 160 ? `${reason.slice(0, 160)}…` : reason;
+    why.textContent = `原因：${trimmed}`;
+    wrap.appendChild(why);
+  }
+
+  box.appendChild(wrap);
 
   if (retry) {
     const btn = document.createElement("button");
@@ -43,6 +60,27 @@ function remotePending(url: string, retry?: (url: string) => void): HTMLElement 
     btn.addEventListener("click", () => retry(url));
     box.appendChild(btn);
   }
+  return box;
+}
+
+/** 本地文件图片读不出来：路径是明确的，直接把绝对路径摆出来 */
+function localMissing(path: string, reason: string): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "img-failed img-local";
+
+  const wrap = document.createElement("div");
+  wrap.className = "img-remote-text";
+
+  const text = document.createElement("span");
+  text.textContent = `本地图片读取失败：${path}`;
+  wrap.appendChild(text);
+
+  const why = document.createElement("span");
+  why.className = "img-why";
+  why.textContent = reason;
+  wrap.appendChild(why);
+
+  box.appendChild(wrap);
   return box;
 }
 
@@ -73,18 +111,48 @@ export default function Preview(props: Props) {
           } catch {
             if (myToken === token) markFailed(img, `缓存缺少 ${name}`);
           }
-        } else if (/^https?:/i.test(src)) {
-          img.title = "外链图片，正在下载到本地缓存";
+        } else if (/^(https?:)?\/\//i.test(src)) {
+          // 协议相对地址（//cdn…）在 app 协议下会解析成 tauri://cdn…，补成 https
+          if (src.startsWith("//")) img.src = `https:${src}`;
+          img.title = "外链图片：未落盘时直接走网络加载，失败可点下方重试";
           img.addEventListener(
             "error",
             () => {
-              if (!img.parentNode) return;
-              img.parentNode.replaceChild(remotePending(src, props.onRetryImage), img);
+              // 不删掉 <img>：浏览器/WebView 之后仍可能把它加载出来，
+              // 只在下面挂一条提示，避免"明明能显示却被占位卡顶掉"
+              img.classList.add("img-broken-remote");
+              if (img.dataset.tpHint === "1" || !img.parentNode) return;
+              img.dataset.tpHint = "1";
+              const hint = remotePending(src, props.onRetryImage);
+              img.insertAdjacentElement("afterend", hint);
+              // 万一只是慢：图片后来加载出来了就把提示撤掉
+              img.addEventListener(
+                "load",
+                () => {
+                  hint.remove();
+                  img.classList.remove("img-broken-remote");
+                },
+                { once: true },
+              );
             },
             { once: true },
           );
         } else if (src.startsWith("tp-attach://")) {
           markFailed(img, "附件不是图片");
+        } else if (isLocalSrc(src)) {
+          const info = localImage(props.tabId, src);
+          img.dataset.tpSrc = src;
+          if (info?.url) {
+            img.dataset.localPath = info.path;
+            img.title = `本地图片：${info.path}`;
+            img.src = info.url;
+          } else if (info?.error) {
+            img.classList.add("img-broken-remote");
+            markFailed(img, `本地路径：${info.path} · ${info.error}`);
+          } else {
+            // 还没解析完：先别让 webview 按 app 协议去请求相对路径
+            img.classList.add("img-broken-remote");
+          }
         }
       }),
     );

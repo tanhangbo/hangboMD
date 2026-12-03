@@ -727,6 +727,43 @@ button {
   border-radius: 6px;
 }
 
+.preview-body img.img-broken-remote {
+  min-width: 200px;
+  min-height: 44px;
+  padding: 10px;
+  background: #f6f7f9;
+  border: 1px dashed #c9ccd2;
+  box-sizing: border-box;
+}
+
+.preview-body img.img-broken-local,
+.rich-scroll img.img-broken-local {
+  min-width: 200px;
+  min-height: 44px;
+  padding: 10px;
+  background: #fbf7f2;
+  border: 1px dashed #d7c4a8;
+  box-sizing: border-box;
+}
+
+.img-local {
+  border-color: #d7c4a8;
+  background: #fbf7f2;
+}
+
+.img-remote-text {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.img-why {
+  color: #8a6d3b;
+  font-size: 11px;
+}
+
 .preview-body .img-remote {
   display: flex;
   align-items: center;
@@ -739,8 +776,27 @@ button {
 }
 
 .preview-body .img-remote span {
-  flex: 1;
+  flex: 1 1 100%;
   min-width: 0;
+}
+
+.preview-body .preview-body img.img-broken-local,
+.rich-scroll img.img-broken-local {
+  min-width: 200px;
+  min-height: 44px;
+  padding: 10px;
+  background: #fbf7f2;
+  border: 1px dashed #d7c4a8;
+  box-sizing: border-box;
+}
+
+.img-local {
+  border-color: #d7c4a8;
+  background: #fbf7f2;
+}
+
+.img-remote-text {
+  flex: 1 1 auto;
 }
 
 .preview-body .img-retry {
@@ -2456,46 +2512,27 @@ body {
   overflow-wrap: anywhere;
 }
 
-/* ── 纸张视图（参考 Word：灰工作台 + 左右页边 + 阴影） ───────────── */
+/* ── 纸张视图（只有编辑模式，参考 Word：灰工作台 + 页边 + 阴影） ───── */
 
+/* 源码 / 双栏不铺纸：整块保持平铺，灰底和无阴影 */
 .paper .editor-area {
+  background: var(--surface);
+}
+
+.paper .rich-stage {
   background: #e4e6e9;
 }
 
-/* 源码视图：整块 scroller 当作一页纸，行号在页内左侧 */
-.paper .cm-host .cm-scroller {
-  width: min(820px, calc(100% - 48px));
-  max-width: none;
-  margin: 14px auto 48px;
-  padding: 44px 52px 64px;
-  background: #fff;
-  border: 1px solid #d2d6da;
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.05),
-    0 2px 5px rgba(0, 0, 0, 0.10),
-    0 10px 28px rgba(0, 0, 0, 0.16);
-  min-height: calc(100% - 62px);
-}
-
-.paper .cm-host .cm-gutters {
-  background: #fff;
-  border-right: 1px solid #eef0f2;
-  color: #9aa1aa;
-}
-
-.paper .cm-host .cm-editor.cm-focused .cm-gutters {
-  background: #fff;
-}
-
-/* 预览 / 编辑模式：正文容器就是一页纸 */
-.paper .preview-scroll {
+/* 预览编辑模式：正文容器就是一页纸，宽度跟随 --tp-paper-w */
+.paper .rich-scroll {
+  padding: 16px 20px 48px;
   background: #e4e6e9;
-  padding: 14px 20px 40px;
+  overflow: auto;
 }
 
-.paper .preview-body {
-  width: min(820px, calc(100% - 40px));
-  max-width: none;
+.paper .rich-scroll .preview-body {
+  width: var(--tp-paper-w, 820px);
+  max-width: calc(100% - 8px);
   margin: 0 auto;
   padding: 46px 56px 60px;
   background: #fff;
@@ -2504,25 +2541,84 @@ body {
     0 0 0 1px rgba(0, 0, 0, 0.05),
     0 2px 5px rgba(0, 0, 0, 0.10),
     0 10px 28px rgba(0, 0, 0, 0.16);
+  min-height: calc(100% - 12px);
+  box-sizing: border-box;
+}
+
+/* 铺满：去掉纸边、阴影，回到平铺 */
+.paper .rich-stage.full .rich-scroll {
+  padding: 0;
+  background: var(--surface);
+}
+
+.paper .rich-stage.full .rich-scroll .preview-body {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 20px 32px 60px;
+  border: 0;
+  box-shadow: none;
   min-height: 100%;
 }
 
-/* 编辑模式：页尾留白小一点，别把页面撑得太长 */
+/* 编辑模式页尾留白，别把纸撑得太长 */
 .paper .rich-scroll .editor {
   padding-bottom: 140px;
 }
 
-/* 双栏：每栏各是一页，页边收窄 */
-.paper .split-pane .cm-host .cm-scroller {
-  width: calc(100% - 20px);
-  margin: 10px auto 28px;
-  padding: 26px 24px 40px;
-  min-height: calc(100% - 38px);
+/* 拖页边改宽度：左右各一条热区，对齐纸张边缘 */
+.rich-stage {
+  position: relative;
+  height: 100%;
+  min-height: 0;
+  display: flex;
 }
 
-.paper .split-pane .preview-body {
-  width: calc(100% - 20px);
-  padding: 28px 28px 40px;
+.rich-stage > .rich-scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.paper-resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 11px;
+  z-index: 6;
+  cursor: col-resize;
+  display: none;
+}
+
+.paper .rich-stage:not(.full) .paper-resize {
+  display: block;
+}
+
+.paper-resize.left {
+  left: calc(50% - var(--tp-paper-w, 820px) / 2 - 5px);
+}
+
+.paper-resize.right {
+  right: calc(50% - var(--tp-paper-w, 820px) / 2 - 5px);
+}
+
+.paper-resize::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 1px;
+  background: transparent;
+}
+
+.paper-resize:hover::after,
+body.resizing-paper .paper-resize::after {
+  background: rgba(0, 120, 215, 0.45);
+}
+
+body.resizing-paper {
+  cursor: col-resize;
+  user-select: none;
 }
 
 /* 菜单勾选 */

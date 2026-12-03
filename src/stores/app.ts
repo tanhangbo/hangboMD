@@ -8,8 +8,10 @@ export interface Settings {
   prevFont: string;
   prevSize: number;
   prevLine: number;
-  /** 纸张视图：编辑区按 Word 那样显示白纸 + 左右页边 + 阴影 */
+  /** 纸张视图：只有编辑模式按 Word 那样显示白纸 + 左右页边 + 阴影 */
   paper: boolean;
+  /** 编辑模式纸张宽度（px），0 表示铺满 */
+  paperWidth: number;
 }
 
 export interface TabState {
@@ -34,6 +36,7 @@ export const defaultSettings: Settings = {
   prevSize: 16,
   prevLine: 1.75,
   paper: true,
+  paperWidth: 820,
 };
 
 const STORAGE_KEY = "tpad.settings.v1";

@@ -91,6 +91,7 @@ export default function SplitView(props: Props) {
       <div class="split-divider" />
       <div class="split-pane split-preview">
         <Preview
+          tabId={props.tabId}
           content={props.content}
           settings={props.settings}
           readonly={false}

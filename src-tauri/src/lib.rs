@@ -74,6 +74,125 @@ async fn pack_textpack(
         .map_err(|e| e.to_string())?
 }
 
+/// 本地图片：文档里写 `![](images/a.png)` / `![](C:\Pictures\a.png)` / `file:///…` 时，
+/// 按文档所在目录解析成绝对路径读成 base64，前端转 blob URL 显示。
+#[derive(serde::Serialize)]
+pub struct LocalImage {
+    pub src: String,
+    pub path: String,
+    pub mime: String,
+    pub data: String,
+    pub error: String,
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(value) = u8::from_str_radix(hex, 16) {
+                out.push(value);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn looks_absolute(path: &str) -> bool {
+    if path.starts_with('/') {
+        return true;
+    }
+    let chars: Vec<char> = path.chars().take(3).collect();
+    chars.len() >= 2 && chars[1] == ':' && chars[0].is_ascii_alphabetic()
+}
+
+fn resolve_local_path(doc_path: &str, src: &str) -> Result<std::path::PathBuf, String> {
+    let mut raw = src.trim().to_string();
+    if let Some(rest) = raw.strip_prefix("file://") {
+        raw = rest.to_string();
+    }
+    let decoded = percent_decode(&raw.replace('\\', "/"));
+    let cleaned = if decoded.starts_with('/') && looks_absolute(decoded.trim_start_matches('/')) {
+        decoded.trim_start_matches('/').to_string()
+    } else {
+        decoded
+    };
+    if looks_absolute(&cleaned) {
+        return Ok(std::path::PathBuf::from(cleaned));
+    }
+    if doc_path.is_empty() {
+        return Err("文档还没保存，无法解析相对路径".to_string());
+    }
+    // 统一分隔符：Windows 上两种都认，跨平台也省得 parent() 拿到空串
+    let doc_path = doc_path.replace('\\', "/");
+    let base = std::path::Path::new(&doc_path)
+        .parent()
+        .ok_or_else(|| "文档目录不存在".to_string())?;
+    // PathBuf::join 在 Windows 上会插入反斜杠，拼出 "C:/a\b" 这种混用形式；
+    // 统一回正斜杠，保证返回路径稳定（fs 两种都认，但测试/日志里混用容易误判）
+    Ok(std::path::PathBuf::from(
+        base.join(cleaned).to_string_lossy().replace('\\', "/"),
+    ))
+}
+
+#[tauri::command]
+async fn load_local_images(
+    doc_path: String,
+    srcs: Vec<String>,
+) -> Vec<LocalImage> {
+    tauri::async_runtime::spawn_blocking(move || {
+        srcs.into_iter()
+            .map(|src| {
+                let mut out = LocalImage {
+                    src: src.clone(),
+                    path: String::new(),
+                    mime: String::new(),
+                    data: String::new(),
+                    error: String::new(),
+                };
+                let path = match resolve_local_path(&doc_path, &src) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        out.error = e;
+                        return out;
+                    }
+                };
+                out.path = path.to_string_lossy().to_string();
+                let meta = match std::fs::metadata(&path) {
+                    Ok(m) => m,
+                    Err(_) => {
+                        out.error = format!("文件不存在：{}", out.path);
+                        return out;
+                    }
+                };
+                if meta.len() > 64 * 1024 * 1024 {
+                    out.error = "图片大于 64MB，未加载".to_string();
+                    return out;
+                }
+                let bytes = match std::fs::read(&path) {
+                    Ok(b) => b,
+                    Err(e) => {
+                        out.error = format!("读取失败：{}", e);
+                        return out;
+                    }
+                };
+                let ext = util::lower_ext(&out.path);
+                out.mime = cache::mime_for(&ext).to_string();
+                out.data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                out
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 #[tauri::command]
 async fn import_image(app: tauri::AppHandle, path: String) -> Result<cache::CacheEntry, String> {
     let handle = app.clone();
@@ -155,15 +274,86 @@ async fn fetch_remote_image(
         .map_err(|e| e.to_string())?
 }
 
+/// 同一个外链 URL 只下载一次：缓存目录里记一份 url -> 缓存文件名 的映射
+fn remote_map_file(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    cache::root(app).ok().map(|dir| dir.join("remote-map.json"))
+}
+
+fn load_remote_map(app: &tauri::AppHandle) -> std::collections::HashMap<String, String> {
+    let Some(path) = remote_map_file(app) else {
+        return Default::default();
+    };
+    let Ok(text) = fs::read_to_string(&path) else {
+        return Default::default();
+    };
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+fn remember_remote(app: &tauri::AppHandle, url: &str, name: &str) {
+    let Some(path) = remote_map_file(app) else { return };
+    let mut map = load_remote_map(app);
+    map.insert(url.to_string(), name.to_string());
+    if let Ok(text) = serde_json::to_string(&map) {
+        let _ = fs::write(path, text);
+    }
+}
+
+/// 从 url 里取 origin，作为 Referer 发给图床（不少防盗链只校验站点）
+fn origin_of(url: &str) -> String {
+    let Some(pos) = url.find("://") else {
+        return String::new();
+    };
+    let rest = &url[pos + 3..];
+    let end = rest
+        .find(['/', '?', '#'])
+        .unwrap_or(rest.len());
+    format!("{}{}", &url[..pos + 3], &rest[..end])
+}
+
 fn fetch_remote_blocking(app: &tauri::AppHandle, url: &str) -> Result<cache::CacheEntry, String> {
+    let url = if url.starts_with("//") {
+        format!("https:{}", url)
+    } else {
+        url.to_string()
+    };
+    let url = url.as_str();
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err("只支持 http/https 图片".to_string());
     }
+
+    // 之前下载过就直接复用，避免同一张图反复占缓存
+    if let Some(name) = load_remote_map(app).get(url) {
+        if let Ok(file) = cache::file_for(app, name) {
+            if let Ok(meta) = fs::metadata(&file) {
+                return Ok(cache::CacheEntry {
+                    name: name.clone(),
+                    ext: util::lower_ext(name),
+                    size: meta.len(),
+                });
+            }
+        }
+    }
+
+    let origin = origin_of(url);
+    let mut headers = reqwest::header::HeaderMap::new();
+    if let Ok(value) = reqwest::header::HeaderValue::from_str(
+        "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+    ) {
+        headers.insert(reqwest::header::ACCEPT, value);
+    }
+    if !origin.is_empty() {
+        if let Ok(value) = reqwest::header::HeaderValue::from_str(&format!("{}/", origin)) {
+            headers.insert(reqwest::header::REFERER, value);
+        }
+    }
+
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(25))
         .user_agent(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 hangboMD/0.1".to_string(),
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+                .to_string(),
         )
+        .default_headers(headers)
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -204,19 +394,39 @@ fn fetch_remote_blocking(app: &tauri::AppHandle, url: &str) -> Result<cache::Cac
             ext = mapped.to_string();
         }
     }
-    if ext == "svg" {
-        return cache::store_bytes(app, &bytes, "svg");
+    // 按真实字节再校一遍：图床常把 webp/png 挂在 .jpg 上，也可能返回 HTML 错误页
+    let sniffed = image::guess_format(&bytes)
+        .ok()
+        .map(|f| match f {
+            image::ImageFormat::Png => "png",
+            image::ImageFormat::Jpeg => "jpg",
+            image::ImageFormat::Gif => "gif",
+            image::ImageFormat::WebP => "webp",
+            image::ImageFormat::Bmp => "bmp",
+            image::ImageFormat::Ico => "ico",
+            image::ImageFormat::Tiff => "tiff",
+            _ => "",
+        })
+        .unwrap_or("");
+    if !sniffed.is_empty() {
+        ext = sniffed.to_string();
     }
-    if util::is_displayable_image(&ext) {
-        return cache::store_bytes(app, &bytes, &ext);
-    }
-    match image::load_from_memory(&bytes) {
-        Ok(img) => store_as_png(app, &img),
-        Err(_) => {
-            // 拿不到可识别格式就按原始字节存，标记为 bin，交由前端显示失败
-            cache::store_bytes(app, &bytes, &ext)
-        }
-    }
+
+    let entry = if ext == "svg" && bytes.starts_with(b"<") {
+        cache::store_bytes(app, &bytes, "svg")?
+    } else if util::is_displayable_image(&ext) && image::guess_format(&bytes).is_ok() {
+        cache::store_bytes(app, &bytes, &ext)?
+    } else if content_type.starts_with("image/") {
+        cache::store_bytes(app, &bytes, &ext)?
+    } else {
+        return Err(format!(
+            "返回的不是图片（Content-Type: {}），多半是防盗链或 404 页面",
+            if content_type.is_empty() { "未知" } else { &content_type }
+        ));
+    };
+
+    remember_remote(app, url, &entry.name);
+    Ok(entry)
 }
 
 #[tauri::command]
@@ -301,8 +511,45 @@ pub fn run() {
             unwatch_file,
             app_data_dir,
             cache_path,
-            import_attachment
+            import_attachment,
+            load_local_images
         ])
         .run(tauri::generate_context!())
         .expect("error while running hangboMD");
+}
+
+#[cfg(test)]
+mod local_image_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_percent_escapes() {
+        assert_eq!(percent_decode("a%20b.png"), "a b.png");
+        assert_eq!(percent_decode("%E7%AC%94%E8%AE%B0"), "笔记");
+        assert_eq!(percent_decode("plain"), "plain");
+    }
+
+    #[test]
+    fn windows_absolute_path() {
+        let p = resolve_local_path("C:\\Users\\x\\Desktop\\a.md", "C:\\Users\\tanha\\Desktop\\笔记\\1.png")
+            .unwrap();
+        assert_eq!(p.to_string_lossy(), "C:/Users/tanha/Desktop/笔记/1.png");
+    }
+
+    #[test]
+    fn relative_path_uses_doc_dir() {
+        let p = resolve_local_path("C:\\Users\\x\\Desktop\\a.md", "images/shot.png").unwrap();
+        assert_eq!(p.to_string_lossy(), "C:/Users/x/Desktop/images/shot.png");
+    }
+
+    #[test]
+    fn file_url_form() {
+        let p = resolve_local_path("", "file:///C:/Users/tanha/1.png").unwrap();
+        assert_eq!(p.to_string_lossy(), "C:/Users/tanha/1.png");
+    }
+
+    #[test]
+    fn relative_without_doc_errors() {
+        assert!(resolve_local_path("", "images/a.png").is_err());
+    }
 }
