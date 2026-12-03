@@ -136,7 +136,13 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 
 所有图片一律先落进全局缓存，再以 `tp-cache://` 写进正文，正文里不留外链：
 
-- 输入的 `![](https://…)`、`<img src="https://…">`：内容变化后 500ms 防抖，逐张下载原图存缓存，再把链接换成 `tp-cache://uuid.ext`；失败才保留 http 链接并在预览里标记
+- **打开文档就落盘**：`openPath` 之后立刻扫一遍正文，把 `![](https://…)` / `<img src="https://…">` 逐张下载进缓存，
+  再改写成 `tp-cache://uuid.ext`；不依赖你先编辑一下才触发
+- 输入/粘贴的新外链：内容变化后 500ms 防抖走同一条下载通道
+- 下载失败：保留原始 http 链接，预览里给一张「外链图片未落到本地 + 重试下载」的占位卡；
+  编辑模式里失败图片会被标成虚线占位（`img.img-broken-remote`），点一下也重新下载
+- 失败记录按「标签 id + url」记，重试会清掉失败标记重新拉，不会一次失败就永久放弃
+- 保存 TextPack 前会再扫一遍：还有没下载成功的外链图片就明确提示「离线打开会显示不出来」，可选择仍然保存或取消
 - 剪贴板直接是图片（截图、浏览器右键复制图片）：`paste` 事件里按文件读成 base64 落盘（窗口级 capture 监听，源码视图和编辑模式都覆盖）
 - 从网页复制的图片（只有 HTML、没有文字）：取出 `<img src="data:… / https:…">`，data 直接解码入缓存，https 走同一下载通道
 - 往编辑模式粘贴 `![](…)` 的 markdown 片段：按图片插入，而不是被当成纯文本转义成 `!\[\]\(…\)`
@@ -159,6 +165,17 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 - 校验：打包后若正文里仍残留 `tp-cache://` / `tp-attach://`，直接判失败、不覆盖原文件
 - 包结构按 TextBundle/TextPack 规范写：根目录 `info.json`（小写）+ `text.md` + `assets/`，MarkText、Bear、Ulysses 这类按规范校验的工具可以直接打开；额外多一个 `manifest.json` 存 uuid 映射，规范工具会忽略
 - 反向兼容：打开别家生成的 `.textpack`（`info.json` + `text.md` + `assets/`）时，会自动跳过 `info.json`，不把它当资源塞进缓存
+
+### 3.7b 纸张视图（Word 观感）
+
+默认开启，视图菜单可关（勾选项，随设置一起持久化）。
+
+- 工作台底色 `#e4e6e9`，正文区是一张居中的白纸：`min(820px, 100% - 40px)`，
+  四周留灰边，1px 浅描边 + 三层阴影（`0 0 0 1px / 0 2px 5px / 0 10px 28px`）
+- 源码视图：整块 `cm-scroller` 当作纸，行号在纸内左侧、纸外留 24px 灰边
+- 预览 / 编辑模式：`.preview-body` 即纸，页边距 46/56px
+- 双栏：左右各一页，页边收窄到 26/28px，两页之间保留灰色工作台
+- 关掉后回到原来的全宽平铺样式，排版设置（字体、字号、行高）不受影响
 
 ### 3.8 编辑模式（WYSIWYG）
 
@@ -191,6 +208,7 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 | 打开文件自动切换目录树 | `App.tsx::openPath` → `setState("rootDir", dirName(path))` |
 | 文件外部变更弹「重载/忽略」 | `watcher.rs`、`App.tsx` 的 `doc-extern-changed` 监听 |
 | 三种模式：源码 / 源码+预览双栏 / 预览编辑（WYSIWYG） | `App.tsx::setView`、`RichEditor.tsx`、`Preview.tsx` |
+| 纸张视图（白纸 + 左右页边 + 阴影，可关） | `styles.css` 的 `.paper …` 段、`MenuBar` 勾选项、`Settings.paper` |
 | 侧边栏目录树 + 大纲 | `Sidebar.tsx` |
 | 文档内循环查找 + 持续高亮 | `SourceEditor.tsx`（SearchCursor）+ `editor/search.ts` 装饰 |
 | 源码/预览字体字号行高独立 + 持久化 | `SettingsModal`、`stores/app.ts::loadSettings` |
@@ -198,7 +216,7 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 | 自动保存 3s / 10s 防抖 | `App.tsx::autoSaveTick` |
 | 全局永久缓存 + 手动清理孤立资源 | `cache.rs`、`CachePanel.tsx` |
 | tp-cache 协议与 hover 提示 | `SourceEditor` 的 `protocolTooltip`、`Preview` 的 `title` |
-| 网络图片异步拉取/失败保留原链接 | `App.tsx::pullRemoteImages`、`lib.rs::fetch_remote_image` |
+| 外链图片打开即落盘 / 失败可重试 | `App.tsx::pullRemoteImages` / `retryRemoteImage`、`lib.rs::fetch_remote_image`、`components/Preview.tsx`、`lib/imageTools.ts` |
 | SVG 保留、其他格式转 png | `lib.rs::import_image` / `store_image_base64` |
 | textpack 打包 + tmp + 校验 + 原子覆盖 | `textpack.rs` |
 | 附件语法与只渲染下载链接 | `Preview.tsx::decorateLinks` + `cache_export` |

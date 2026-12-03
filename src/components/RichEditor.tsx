@@ -36,6 +36,7 @@ interface Props {
   settings: Settings;
   onChange: (value: string) => void;
   onNotify: (message: string) => void;
+  onRetryImage?: (url: string) => void;
 }
 
 /** 自定义协议图片在编辑器里换成 blob，原始地址仍留在节点属性里，不被写坏 */
@@ -294,6 +295,34 @@ export default function RichEditor(props: Props) {
   });
 
   onMount(() => {
+    // 外链图片在 webview 里可能因防盗链/网络失败而空白：给个可点的占位，点了重新下载
+    const onImgError = (event: Event) => {
+      const el = event.target as HTMLElement | null;
+      if (!el || el.tagName !== "IMG") return;
+      const img = el as HTMLImageElement;
+      const src = img.getAttribute("src") ?? "";
+      if (!/^https?:/i.test(src)) return;
+      img.classList.add("img-broken-remote");
+      img.dataset.tpRetry = src;
+      img.title = "外链图片未下载到本地，点击重试";
+    };
+    const onImgClick = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      const img = target?.closest?.("img[data-tp-retry]") as HTMLImageElement | null;
+      if (!img) return;
+      const url = img.dataset.tpRetry;
+      if (!url) return;
+      event.preventDefault();
+      event.stopPropagation();
+      props.onRetryImage?.(url);
+    };
+    hostEl.addEventListener("error", onImgError, true);
+    hostEl.addEventListener("click", onImgClick, true);
+    onCleanup(() => {
+      hostEl.removeEventListener("error", onImgError, true);
+      hostEl.removeEventListener("click", onImgClick, true);
+    });
+
     void (async () => {
       const created = await Editor.make()
         .config((ctx) => {
@@ -322,6 +351,15 @@ export default function RichEditor(props: Props) {
         .create();
 
       editor = created;
+
+      // 编辑器是异步创建的：初始化这几百毫秒里 props.content 可能已经变了
+      // （典型场景：打开文档时外链图片刚下载完、tp-cache 改写刚回来），
+      // 这里补一次同步，否则编辑模式会一直停在外链地址上显示不出来。
+      if (props.content !== lastEmitted) {
+        lastEmitted = props.content;
+        created.action(replaceAll(props.content, true));
+        void hydrateImages(hostEl);
+      }
       const unregister = registerRichEditor(handle);
       created.action((ctx) => {
         const view = ctx.get(editorViewCtx);

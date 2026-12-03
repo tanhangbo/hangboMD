@@ -10,6 +10,7 @@ interface Props {
   onChange: (value: string) => void;
   onNotify: (message: string) => void;
   onResizeImage?: (src: string, width: number) => void;
+  onRetryImage?: (url: string) => void;
 }
 
 /** 源码 + 预览双栏：两栏各自可滚，滚动按比例互相跟随 */
@@ -95,6 +96,7 @@ export default function SplitView(props: Props) {
           readonly={false}
           onNotify={props.onNotify}
           onResizeImage={props.onResizeImage}
+          onRetryImage={props.onRetryImage}
         />
       </div>
     </div>

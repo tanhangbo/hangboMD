@@ -727,6 +727,43 @@ button {
   border-radius: 6px;
 }
 
+.preview-body .img-remote {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-dim);
+  background: #f6f7f9;
+  border-color: #c9ccd2;
+  font-size: 11.5px;
+  word-break: break-all;
+}
+
+.preview-body .img-remote span {
+  flex: 1;
+  min-width: 0;
+}
+
+.preview-body .img-retry {
+  flex: none;
+  height: 23px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  color: var(--text);
+  background: #fff;
+  border: 1px solid #a9adb5;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.preview-body .img-retry:hover {
+  background: #eef5fd;
+  border-color: var(--accent);
+}
+
+.preview-body .img-retry:active {
+  background: #dfeaf8;
+}
+
 .preview-body code {
   font-family: "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
   font-size: 0.9em;
@@ -2325,6 +2362,15 @@ body {
   height: auto;
 }
 
+.rich-scroll img.img-broken-remote {
+  min-width: 240px;
+  min-height: 56px;
+  padding: 16px;
+  background: #f6f7f9;
+  border: 1px dashed #c9ccd2;
+  cursor: pointer;
+}
+
 .rich-scroll .img-failed {
   display: inline-block;
 }
@@ -2408,4 +2454,86 @@ body {
   font-size: 10px;
   color: #666;
   overflow-wrap: anywhere;
+}
+
+/* ── 纸张视图（参考 Word：灰工作台 + 左右页边 + 阴影） ───────────── */
+
+.paper .editor-area {
+  background: #e4e6e9;
+}
+
+/* 源码视图：整块 scroller 当作一页纸，行号在页内左侧 */
+.paper .cm-host .cm-scroller {
+  width: min(820px, calc(100% - 48px));
+  max-width: none;
+  margin: 14px auto 48px;
+  padding: 44px 52px 64px;
+  background: #fff;
+  border: 1px solid #d2d6da;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 2px 5px rgba(0, 0, 0, 0.10),
+    0 10px 28px rgba(0, 0, 0, 0.16);
+  min-height: calc(100% - 62px);
+}
+
+.paper .cm-host .cm-gutters {
+  background: #fff;
+  border-right: 1px solid #eef0f2;
+  color: #9aa1aa;
+}
+
+.paper .cm-host .cm-editor.cm-focused .cm-gutters {
+  background: #fff;
+}
+
+/* 预览 / 编辑模式：正文容器就是一页纸 */
+.paper .preview-scroll {
+  background: #e4e6e9;
+  padding: 14px 20px 40px;
+}
+
+.paper .preview-body {
+  width: min(820px, calc(100% - 40px));
+  max-width: none;
+  margin: 0 auto;
+  padding: 46px 56px 60px;
+  background: #fff;
+  border: 1px solid #d2d6da;
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.05),
+    0 2px 5px rgba(0, 0, 0, 0.10),
+    0 10px 28px rgba(0, 0, 0, 0.16);
+  min-height: 100%;
+}
+
+/* 编辑模式：页尾留白小一点，别把页面撑得太长 */
+.paper .rich-scroll .editor {
+  padding-bottom: 140px;
+}
+
+/* 双栏：每栏各是一页，页边收窄 */
+.paper .split-pane .cm-host .cm-scroller {
+  width: calc(100% - 20px);
+  margin: 10px auto 28px;
+  padding: 26px 24px 40px;
+  min-height: calc(100% - 38px);
+}
+
+.paper .split-pane .preview-body {
+  width: calc(100% - 20px);
+  padding: 28px 28px 40px;
+}
+
+/* 菜单勾选 */
+.menu-item .menu-check {
+  flex: 0 0 14px;
+  width: 14px;
+  color: var(--accent);
+  font-size: 11.5px;
+  line-height: 1;
+}
+
+.menu-item .menu-label {
+  flex: 1;
 }

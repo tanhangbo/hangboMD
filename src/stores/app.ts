@@ -8,6 +8,8 @@ export interface Settings {
   prevFont: string;
   prevSize: number;
   prevLine: number;
+  /** 纸张视图：编辑区按 Word 那样显示白纸 + 左右页边 + 阴影 */
+  paper: boolean;
 }
 
 export interface TabState {
@@ -31,6 +33,7 @@ export const defaultSettings: Settings = {
   prevFont: '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif',
   prevSize: 16,
   prevLine: 1.75,
+  paper: true,
 };
 
 const STORAGE_KEY = "tpad.settings.v1";

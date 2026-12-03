@@ -36,7 +36,8 @@ import {
   type ViewMode,
 } from "./stores/app";
 
-const MENUS: MenuGroup[] = [
+function buildMenus(paper: boolean): MenuGroup[] {
+  return [
   {
     label: "文件",
     mnemonic: "f",
@@ -84,6 +85,8 @@ const MENUS: MenuGroup[] = [
       { id: "view.split", label: "源码 + 预览双栏" },
       { id: "view.rich", label: "预览编辑模式" },
       { separator: true },
+      { id: "view.paper", label: "纸张视图（页边 + 阴影）", checked: paper },
+      { separator: true },
       { id: "app.settings", label: "字体设置" },
       { id: "app.cache", label: "资源缓存" },
     ],
@@ -96,7 +99,8 @@ const MENUS: MenuGroup[] = [
       { id: "help.about", label: "关于 hangboMD" },
     ],
   },
-];
+  ];
+}
 
 interface AppState {
   tabs: TabState[];
@@ -229,6 +233,8 @@ export default function App() {
       setState("rootDir", dirName(path));
       void api.watchFile(path).catch(() => {});
       publishRefsFor(tab);
+      // 打开就先把外链图片拉到本地缓存，预览不再依赖网络
+      void pullRemoteImages(tab.id);
     } catch (err) {
       await ask("打开失败", String(err), [{ label: "知道了", value: "ok" }]);
     }
@@ -311,7 +317,30 @@ export default function App() {
     if (!target) return false;
 
     let kind: "md" | "textpack" = /\.textpack$/i.test(target) ? "textpack" : "md";
-    const content = tab.content;
+    let content = tab.content;
+
+    // TextPack 要能离线带走，先把正文里还挂着的外链图片下载进缓存
+    if (kind === "textpack") {
+      const pending = remoteUrlsOf(content).length;
+      if (pending > 0) {
+        notify(`正在下载 ${pending} 张外链图片…`);
+        const failed = await pullRemoteImages(id, true);
+        const latest = state.tabs.find((item) => item.id === id);
+        content = latest?.content ?? content;
+        if (failed > 0) {
+          const left = remoteUrlsOf(content).length;
+          const choice = await ask(
+            "仍有外链图片",
+            `还有 ${left} 张外链图片没下载成功。TextPack 里它们只会留下网络地址，离线打开会显示不出来。`,
+            [
+              { label: "仍然保存", value: "save" },
+              { label: "取消", value: "cancel" },
+            ],
+          );
+          if (choice !== "save") return false;
+        }
+      }
+    }
 
     // 引用了本地图片/附件时，纯 md 带不走资源，统一收进 textpack
     if (kind === "md") {
@@ -359,7 +388,8 @@ export default function App() {
     const index = state.tabs.findIndex((item) => item.id === id);
     const wasUnsaved = !tab.path;
     if (index >= 0) {
-      setState("tabs", index, { path: target, kind, saved: content });
+      // content 可能因为刚下载外链图片而变过，落盘后以它为准
+      setState("tabs", index, { path: target, kind, saved: content, content });
     }
     if (wasUnsaved || saveAs) {
       void api.watchFile(target).catch(() => {});
@@ -451,34 +481,69 @@ export default function App() {
     return next;
   }
 
-  async function pullRemoteImages(tabId: string) {
-    const tab = state.tabs.find((item) => item.id === tabId);
-    if (!tab) return;
+  /** 正文里的外链图片地址（markdown 语法 + <img src>） */
+  function remoteUrlsOf(content: string): string[] {
     const urls = new Set<string>();
-    for (const match of tab.content.matchAll(/!\[[^\]]*\]\(\s*<?(https?:\/\/[^)\s>]+)>?/g)) {
+    for (const match of content.matchAll(/!\[[^\]]*\]\(\s*<?(https?:\/\/[^)\s>]+)>?/g)) {
       urls.add(match[1]);
     }
-    for (const match of tab.content.matchAll(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/gi)) {
+    for (const match of content.matchAll(/<img[^>]+src=["'](https?:\/\/[^"']+)["']/gi)) {
       urls.add(match[1]);
     }
+    return [...urls];
+  }
 
-    for (const url of [...urls]) {
-      if (remoteSeen.has(url)) continue;
-      remoteSeen.set(url, "pending");
+  /**
+   * 把外链图片下载进全局缓存并把正文改成 tp-cache://。
+   * force=true 时忽略「下载失败」的旧记录，用于用户点「重试下载」。
+   * 返回仍未下载成功的张数。
+   */
+  async function pullRemoteImages(tabId: string, force = false): Promise<number> {
+    const tab = state.tabs.find((item) => item.id === tabId);
+    if (!tab) return 0;
+    const urls = remoteUrlsOf(tab.content);
+    let failed = 0;
+    let downloaded = 0;
+
+    for (const url of urls) {
+      const key = `${tabId}::${url}`;
+      const seen = remoteSeen.get(key);
+      if (seen === "done") continue;
+      if (seen === "pending") continue;
+      if (seen === "failed" && !force) {
+        failed += 1;
+        continue;
+      }
+      remoteSeen.set(key, "pending");
       try {
         const entry = await api.fetchRemoteImage(url);
         const index = state.tabs.findIndex((item) => item.id === tabId);
-        if (index < 0) return;
+        if (index < 0) return failed;
         const latest = state.tabs[index]?.content ?? tab.content;
         setState("tabs", index, "content", replaceRemote(latest, url, `tp-cache://${entry.name}`));
         setState("tabs", index, "names", entry.name, `remote.${entry.ext}`);
-        remoteSeen.set(url, "done");
+        remoteSeen.set(key, "done");
         lastEdit.set(tabId, Date.now());
+        downloaded += 1;
       } catch {
-        // 失败：保留原始 http 链接，预览里显示失败标记
-        remoteSeen.set(url, "failed");
+        // 失败：保留原始 http 链接，预览里给可点重试的占位卡
+        remoteSeen.set(key, "failed");
+        failed += 1;
       }
     }
+
+    if (downloaded > 0) {
+      notify(`已把 ${downloaded} 张外链图片下载到本地缓存`);
+      scheduleRefs(tabId);
+    }
+    return failed;
+  }
+
+  /** 预览里点「重试下载」：清掉失败记录，重新拉一次 */
+  async function retryRemoteImage(tabId: string, url: string) {
+    remoteSeen.delete(`${tabId}::${url}`);
+    const failed = await pullRemoteImages(tabId, true);
+    if (failed > 0) notify("仍有外链图片下载失败，检查网络或原始链接是否失效");
   }
 
   // ── 插图 ──────────────────────────────────────────────────────────
@@ -974,6 +1039,9 @@ export default function App() {
       case "view.split":
         setView("split");
         break;
+      case "view.paper":
+        setState("settings", "paper", (value: boolean) => !value);
+        break;
       case "app.settings":
         setShowSettings(true);
         break;
@@ -1059,8 +1127,8 @@ export default function App() {
   };
 
   return (
-    <div class="app">
-      <MenuBar groups={MENUS} onAction={runAction} />
+    <div class="app" classList={{ paper: state.settings.paper }}>
+      <MenuBar groups={buildMenus(state.settings.paper)} onAction={runAction} />
       <Toolbar
         hasTab={active() !== null}
         canFormat={active()?.view !== undefined && active()?.view !== "rich"}
@@ -1130,6 +1198,7 @@ export default function App() {
                     onChange={(value) => handleContent(tab().id, value)}
                     onNotify={notify}
                     onResizeImage={(src, width) => resizeImage(tab().id, src, width)}
+                    onRetryImage={(url) => void retryRemoteImage(tab().id, url)}
                   />
                 </Show>
                 <Show when={tab().view === "rich"}>
@@ -1138,6 +1207,7 @@ export default function App() {
                     settings={state.settings}
                     onChange={(value) => handleContent(tab().id, value)}
                     onNotify={notify}
+                    onRetryImage={(url) => void retryRemoteImage(tab().id, url)}
                   />
                 </Show>
               </>

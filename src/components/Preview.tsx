@@ -15,12 +15,34 @@ interface Props {
   readonly: boolean;
   onNotify: (message: string) => void;
   onResizeImage?: (src: string, width: number) => void;
+  onRetryImage?: (url: string) => void;
 }
 
 function failedImage(reason: string): HTMLElement {
   const box = document.createElement("div");
   box.className = "img-failed";
   box.textContent = `图片加载失败 · ${reason}`;
+  return box;
+}
+
+/** 外链图片没下载成功时，不直接报错，给一张可点重试的占位卡 */
+function remotePending(url: string, retry?: (url: string) => void): HTMLElement {
+  const box = document.createElement("div");
+  box.className = "img-failed img-remote";
+
+  const text = document.createElement("span");
+  const short = url.length > 72 ? `${url.slice(0, 72)}…` : url;
+  text.textContent = `外链图片未落到本地：${short}`;
+  box.appendChild(text);
+
+  if (retry) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "img-retry";
+    btn.textContent = "重试下载";
+    btn.addEventListener("click", () => retry(url));
+    box.appendChild(btn);
+  }
   return box;
 }
 
@@ -52,8 +74,15 @@ export default function Preview(props: Props) {
             if (myToken === token) markFailed(img, `缓存缺少 ${name}`);
           }
         } else if (/^https?:/i.test(src)) {
-          img.title = "网络图片（保留原始链接）";
-          img.addEventListener("error", () => markFailed(img, src), { once: true });
+          img.title = "外链图片，正在下载到本地缓存";
+          img.addEventListener(
+            "error",
+            () => {
+              if (!img.parentNode) return;
+              img.parentNode.replaceChild(remotePending(src, props.onRetryImage), img);
+            },
+            { once: true },
+          );
         } else if (src.startsWith("tp-attach://")) {
           markFailed(img, "附件不是图片");
         }

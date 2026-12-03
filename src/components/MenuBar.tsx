@@ -6,6 +6,8 @@ export interface MenuEntry {
   shortcut?: string;
   separator?: boolean;
   disabled?: boolean;
+  /** 复选类菜单项（如「纸张视图」），true 时左侧显示对勾 */
+  checked?: boolean;
 }
 
 export interface MenuGroup {
@@ -86,7 +88,12 @@ export default function MenuBar(props: Props) {
                     entry.separator ? (
                       <div class="menu-sep" />
                     ) : (
-                      <button class="menu-item" onClick={() => fire(entry.id)}>
+                      <button
+                        class="menu-item"
+                        classList={{ checked: entry.checked === true }}
+                        onClick={() => fire(entry.id)}
+                      >
+                        <span class="menu-check">{entry.checked ? "✓" : ""}</span>
                         <span class="menu-label">{entry.label}</span>
                         <Show when={entry.shortcut}>
                           <span class="menu-key">{entry.shortcut}</span>
