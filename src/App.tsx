@@ -1,11 +1,11 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { APP_VERSION } from "./lib/version";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { createStore } from "solid-js/store";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 
 import Sidebar from "./components/Sidebar";
-import TabBar from "./components/TabBar";
 import SourceEditor from "./components/SourceEditor";
 import Preview from "./components/Preview";
 import RichEditor from "./components/RichEditor";
@@ -13,9 +13,10 @@ import { richEditor } from "./lib/richBridge";
 import Modal, { type ModalButton } from "./components/Modal";
 import SettingsModal from "./components/SettingsModal";
 import CachePanel from "./components/CachePanel";
-import MenuBar, { type MenuGroup } from "./components/MenuBar";
-import Toolbar from "./components/Toolbar";
+import { type MenuGroup } from "./components/MenuBar";
+import TitleBar from "./components/TitleBar";
 import SplitView from "./components/SplitView";
+import type { SidebarPanel } from "./components/Sidebar";
 
 import { api, type CacheEntry, type OpenedDoc } from "./lib/ipc";
 import { bridge } from "./lib/bridge";
@@ -146,10 +147,18 @@ export default function App() {
   const [modal, setModal] = createSignal<ModalSpec | null>(null);
   const [toast, setToast] = createSignal<string | null>(null);
   const [showSettings, setShowSettings] = createSignal(false);
+  // 侧栏面板：null = 折叠（默认折叠，像 Obsidian 那样点图标展开、再点收起）
+  const [sidebarPanel, setSidebarPanel] = createSignal<SidebarPanel | null>(null);
   const [showCache, setShowCache] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
 
   const active = () => state.tabs.find((tab) => tab.id === state.activeId) ?? null;
+  const isDark = () => state.settings.theme === "dark";
+
+  // 主题挂在 <html data-theme> 上，chrome 与编辑区配色都由 CSS 变量接管
+  createEffect(() => {
+    document.documentElement.dataset.theme = state.settings.theme;
+  });
   const outline = createMemo(() => {
     const tab = active();
     return tab ? extractOutline(tab.content) : [];
@@ -237,6 +246,8 @@ export default function App() {
       setState("tabs", (tabs) => [...tabs, tab]);
       setState("activeId", tab.id);
       setState("rootDir", dirName(path));
+      // 打开文件就把左侧文件面板带出来（Markra 那样一直能看见目录）
+      setSidebarPanel("tree");
       void api.watchFile(path).catch(() => {});
       publishRefsFor(tab);
       // 打开就先把外链图片拉到本地缓存，预览不再依赖网络
@@ -824,6 +835,20 @@ export default function App() {
         }
       });
       cleanups.push(unlistenDrop);
+
+      // 双击 .md / .textpack 打开的第一个实例：启动参数里的文件
+      try {
+        const files = await api.takeLaunchFiles();
+        for (const path of files) await openPath(path);
+      } catch {
+        /* 浏览器演示壳没有这个命令 */
+      }
+
+      // 已有窗口时的第二次双击：单实例插件把路径送过来
+      const unlistenOpen = await listen<string[]>("open-files", async (event) => {
+        for (const path of event.payload ?? []) await openPath(path);
+      });
+      cleanups.push(unlistenOpen);
     })();
 
     const interval = window.setInterval(() => void autoSaveTick(), 1000);
@@ -1178,7 +1203,7 @@ export default function App() {
         void ask(
           "关于 hangboMD",
           [
-            "hangboMD 0.1.0",
+            `hangboMD ${APP_VERSION}`,
             "轻量本地 Markdown 编辑器 · Tauri 2 + SolidJS",
             "支持 .md 与自定义 .textpack（标准 zip，可直接解压）",
             "图片与附件存放于全局永久缓存，textpack 保存时打包进包内。",
@@ -1228,6 +1253,13 @@ export default function App() {
     persistSettings(state.settings);
   }
 
+  /** 点图标切换面板；点已经激活的那个就折叠（Obsidian 的手感） */
+  function toggleSidebarPanel(panel: SidebarPanel) {
+    setSidebarPanel((current) => (current === panel ? null : panel));
+    // 侧栏宽度变了，让 CodeMirror / Milkdown 重新量一次尺寸
+    window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+  }
+
   function setView(view: ViewMode) {
     const tab = active();
     if (!tab) return;
@@ -1270,44 +1302,53 @@ export default function App() {
 
   return (
     <div class="app" classList={{ paper: state.settings.paper }}>
-      <MenuBar
-        groups={buildMenus(state.settings.paper, state.settings.paperWidth)}
-        onAction={runAction}
-      />
-      <Toolbar
-        hasTab={active() !== null}
-        canFormat={active()?.view !== undefined && active()?.view !== "rich"}
+      <TitleBar
+        tabs={state.tabs}
+        activeId={state.activeId}
+        sidebarPanel={sidebarPanel()}
         view={active()?.view ?? null}
-        tabsCount={state.tabs.length}
-        onAction={runAction}
+        canFormat={active() !== null}
+        hasTab={active() !== null}
+        groups={buildMenus(state.settings.paper, state.settings.paperWidth)}
+        version={APP_VERSION}
+        theme={state.settings.theme}
+        onTheme={(theme) => updateSettings({ theme })}
+        full={state.tabs.length >= MAX_TABS}
+        onToggleSidebar={toggleSidebarPanel}
+        onSelectTab={(id) => setState("activeId", id)}
+        onCloseTab={(id) => void closeTab(id)}
+        onNewTab={newTab}
         onView={setView}
+        onAction={runAction}
       />
-      <div class="app-body">
-      <Sidebar
+      <div class="app-body" classList={{ "no-sidebar": sidebarPanel() === null }}>
+      <Show when={sidebarPanel()}>
+        <Sidebar
+          panel={sidebarPanel()!}
+          onSwitchPanel={(panel) => {
+            setSidebarPanel(panel);
+            window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize")));
+          }}
+          onSettings={() => runAction("app.settings")}
+          onCollapse={() => setSidebarPanel(null)}
         rootDir={state.rootDir}
         activePath={active()?.path ?? null}
         outline={outline()}
         onPickFolder={() => void pickFolder()}
         onOpenFile={(path) => void openPath(path)}
         onJump={jumpTo}
-      />
+        />
+      </Show>
 
       <main class="main">
-        <TabBar
-          tabs={state.tabs}
-          activeId={state.activeId}
-          onSelect={(id) => setState("activeId", id)}
-          onClose={(id) => void closeTab(id)}
-          onNew={newTab}
-          full={state.tabs.length >= MAX_TABS}
-        />
-
         <div class="editor-area">
           <Show
             when={active()}
             fallback={
               <div class="welcome">
-                <div class="welcome-title">hangboMD</div>
+                <div class="welcome-title">
+                  hangboMD <span class="welcome-version">v{APP_VERSION}</span>
+                </div>
                 <div class="welcome-sub">轻量本地 Markdown 编辑器 · 支持 .md 与 .textpack</div>
                 <div class="welcome-actions">
                   <button class="btn primary" onClick={() => void pickFile()}>
@@ -1332,6 +1373,7 @@ export default function App() {
                     fontFamily={state.settings.srcFont}
                     fontSize={state.settings.srcSize}
                     lineHeight={state.settings.srcLine}
+                    dark={isDark()}
                     onChange={(value) => handleContent(tab().id, value)}
                   />
                 </Show>
@@ -1340,6 +1382,7 @@ export default function App() {
                     tabId={tab().id}
                     content={tab().content}
                     settings={state.settings}
+                    dark={isDark()}
                     onChange={(value) => handleContent(tab().id, value)}
                     onNotify={notify}
                     onResizeImage={(src, width) => resizeImage(tab().id, src, width)}
@@ -1403,6 +1446,7 @@ export default function App() {
             <span class="status-tabs">
               {state.tabs.length}/{MAX_TABS}
             </span>
+            <span class="status-ver" title="hangboMD 版本">v{APP_VERSION}</span>
           </span>
         </div>
 

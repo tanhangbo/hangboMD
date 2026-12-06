@@ -10,386 +10,232 @@ interface Props {
   onView: (view: ViewMode) => void;
 }
 
-const I = (children: any) => (
-  <svg class="tb-icon" viewBox="0 0 16 16" width="16" height="16">
+const I = (strokeWidth: number, children: JSX.Element) => (
+  <svg
+    class="tb-icon"
+    viewBox="0 0 16 16"
+    width="16"
+    height="16"
+    fill="none"
+    stroke="currentColor"
+    stroke-width={strokeWidth + 0.15}
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  >
     {children}
   </svg>
 );
 
+/** 文本型图标（B / I / H1 / Aa）沿用系统字体，颜色跟着 currentColor */
 const glyph = (
   text: string,
   size: number,
-  opts: { weight?: number; italic?: boolean; fill?: string; family?: string; x?: number } = {},
+  opts: { weight?: number; italic?: boolean; family?: string; x?: number; y?: number } = {},
 ) => (
-  I(
+  <svg class="tb-icon" viewBox="0 0 16 16" width="16" height="16">
     <text
       x={opts.x ?? 8}
-      y={8 + size * 0.36}
+      y={opts.y ?? 8 + size * 0.36}
       text-anchor="middle"
       font-size={`${size}`}
-      font-family={opts.family ?? "Georgia, 'Times New Roman', serif"}
+      font-family={opts.family ?? "inherit"}
       font-weight={opts.weight ?? 400}
       font-style={opts.italic ? "italic" : "normal"}
-      fill={opts.fill ?? "#1f1f1f"}
+      fill="currentColor"
     >
       {text}
-    </text>,
-  )
+    </text>
+  </svg>
 );
 
-const icons: Record<string, any> = {
+export const icons: Record<string, JSX.Element> = {
   new: I(
+    1.3,
     <>
-      <path d="M3.1 1.4h6.2l3.4 3.4v9.7H3.1z" fill="#fff" stroke="#4a4a4a" />
-      <path d="M9.3 1.4v3.4h3.4" fill="#dfe3e7" stroke="#4a4a4a" />
-      <path d="M4.9 7.4h5.9M4.9 9.3h5.9M4.9 11.2h3.4" stroke="#9aa3ae" stroke-width=".9" />
-      <circle cx="12.4" cy="12.6" r="2.7" fill="#2f7ec4" stroke="#1f5e97" />
-      <path d="M12.4 11.2v2.8M11 12.6h2.8" stroke="#fff" stroke-width=".9" />
+      <path d="M10.2 2.6H4.4a1.6 1.6 0 0 0-1.6 1.6v9.2a1.6 1.6 0 0 0 1.6 1.6h3.4" />
+      <path d="M11.8 9.4v4.6M9.5 11.7h4.6" />
     </>,
   ),
   open: I(
+    1.3,
     <>
-      <path d="M1.4 12.7V3.8h4.4l1.2 1.6h7.6v7.3z" fill="#e0ae37" stroke="#8a6a20" />
-      <path d="M4.8 6.2h8.2v6.5H4.8z" fill="#fff" stroke="#8f959c" stroke-width=".9" />
-      <path d="M6 8.2h5.8M6 9.9h5.8M6 11.6h3.6" stroke="#b4bbc2" stroke-width=".7" />
-      <path d="M1.8 9.3h12.4v3.4H1.8z" fill="#ffd264" stroke="#8a6a20" stroke-width=".9" />
-      <path d="M2.6 10.4h6.2" stroke="#fff" stroke-opacity=".55" stroke-width=".7" />
+      <path d="M2.2 13V4.4a1.3 1.3 0 0 1 1.3-1.3h3.1l1.3 1.7h4.4a1.3 1.3 0 0 1 1.3 1.3V13" />
+      <path d="M2.2 13h11.6" />
     </>,
   ),
   save: I(
+    1.3,
     <>
-      <rect x="2.1" y="2.1" width="11.8" height="11.8" fill="#eef2f6" stroke="#4a4a4a" />
-      <rect x="4.7" y="2.1" width="6.6" height="4.4" fill="#a9bccd" stroke="#4a4a4a" />
-      <rect x="3.5" y="9.4" width="9" height="4.5" fill="#fff" stroke="#939ba3" stroke-width=".9" />
-      <path d="M5.2 11h5.6M5.2 12.6h5.6" stroke="#b6bdc4" stroke-width=".8" />
+      <path d="M8 2.6v7.3M4.9 7l3.1 3.1 3.1-3.1" />
+      <path d="M2.6 11.9v1.1a1.4 1.4 0 0 0 1.4 1.4h8a1.4 1.4 0 0 0 1.4-1.4v-1.1" />
     </>,
   ),
   undo: I(
+    1.35,
     <>
-      <path d="M13.2 9.6a5.4 5.4 0 0 0-10.1-2" fill="none" stroke="#2f7ec4" stroke-width="1.6" />
-      <path d="M2.6 3.2l1.3 3.7 3.6-.9" fill="none" stroke="#2f7ec4" stroke-width="1.4" />
+      <path d="M4.7 5.4H10a3.9 3.9 0 0 1 0 7.8H6.4" />
+      <path d="M7.3 2.8 4.5 5.4l2.8 2.6" />
     </>,
   ),
   redo: I(
+    1.35,
     <>
-      <path d="M2.8 9.6a5.4 5.4 0 0 1 10.1-2" fill="none" stroke="#2f7ec4" stroke-width="1.6" />
-      <path d="M13.4 3.2l-1.3 3.7-3.6-.9" fill="none" stroke="#2f7ec4" stroke-width="1.4" />
+      <path d="M11.3 5.4H6a3.9 3.9 0 0 0 0 7.8h3.6" />
+      <path d="M8.7 2.8 11.5 5.4 8.7 8" />
     </>,
   ),
-  bold: glyph("B", 12.5, { weight: 700 }),
-  italic: glyph("I", 12.5, { italic: true, family: "Georgia, 'Times New Roman', serif" }),
+  bold: glyph("B", 12, { weight: 700 }),
+  italic: glyph("I", 12, { italic: true, family: "Georgia, 'Times New Roman', serif" }),
   code: I(
+    1.35,
     <>
-      <path d="M5.7 4.3 2.5 8l3.2 3.7" fill="none" stroke="#2f7ec4" stroke-width="1.7" />
-      <path d="M10.3 4.3 13.5 8l-3.2 3.7" fill="none" stroke="#2f7ec4" stroke-width="1.7" />
+      <path d="M5.7 4.3 2.6 8l3.1 3.7" />
+      <path d="M10.3 4.3 13.4 8l-3.1 3.7" />
     </>,
   ),
-  quote: I(
-    <>
-      <text x="8" y="12.2" text-anchor="middle" font-size="15" font-family="Georgia, 'Times New Roman', serif" fill="#3f4c5a">
-        “”
-      </text>
-      <path d="M1.6 12.9h12.8" stroke="#c2c8ce" stroke-width=".9" />
-    </>,
-  ),
-  h1: I(
-    <>
-      <text x="4" y="11.8" font-size="11.5" font-weight="700" font-family="'Segoe UI', Arial" fill="#1f1f1f">
-        H
-      </text>
-      <text x="11.6" y="8.6" font-size="7" font-weight="700" font-family="'Segoe UI', Arial" fill="#2f7ec4">
-        1
-      </text>
-    </>,
-  ),
-  h2: I(
-    <>
-      <text x="4" y="11.8" font-size="11.5" font-weight="700" font-family="'Segoe UI', Arial" fill="#1f1f1f">
-        H
-      </text>
-      <text x="11.8" y="8.6" font-size="7" font-weight="700" font-family="'Segoe UI', Arial" fill="#2f7ec4">
-        2
-      </text>
-    </>,
-  ),
+  quote: glyph("”", 15, { family: "Georgia, 'Times New Roman', serif", y: 12.4 }),
+  h1: glyph("H1", 9.2, { weight: 600, family: "inherit", y: 11.6 }),
+  h2: glyph("H2", 9.2, { weight: 600, family: "inherit", y: 11.6 }),
   ul: I(
+    1.2,
     <>
-      <circle cx="2.9" cy="4.2" r="1.4" fill="#2f7ec4" />
-      <circle cx="2.9" cy="8" r="1.4" fill="#2f7ec4" />
-      <circle cx="2.9" cy="11.8" r="1.4" fill="#2f7ec4" />
-      <path d="M5.9 4.2h8.1M5.9 8h8.1M5.9 11.8h8.1" stroke="#3c3c3c" stroke-width="1.1" />
+      <path d="M5.8 4.1h7.9M5.8 8h7.9M5.8 11.9h7.9" />
+      <circle cx="2.7" cy="4.1" r="1.05" fill="currentColor" stroke="none" />
+      <circle cx="2.7" cy="8" r="1.05" fill="currentColor" stroke="none" />
+      <circle cx="2.7" cy="11.9" r="1.05" fill="currentColor" stroke="none" />
     </>,
   ),
   ol: I(
+    1.2,
     <>
-      <path d="M5.9 4.2h8.1M5.9 8h8.1M5.9 11.8h8.1" stroke="#3c3c3c" stroke-width="1.1" />
-      <text x="2.5" y="6.2" text-anchor="middle" font-size="5.6" font-weight="700" font-family="'Segoe UI', Arial" fill="#2f7ec4">
+      <path d="M6 4.1h7.7M6 8h7.7M6 11.9h7.7" />
+      <text x="2.4" y="5.6" text-anchor="middle" font-size="5.4" font-weight="600" fill="currentColor">
         1
       </text>
-      <text x="2.5" y="10" text-anchor="middle" font-size="5.6" font-weight="700" font-family="'Segoe UI', Arial" fill="#2f7ec4">
+      <text x="2.4" y="9.5" text-anchor="middle" font-size="5.4" font-weight="600" fill="currentColor">
         2
       </text>
-      <text x="2.5" y="13.8" text-anchor="middle" font-size="5.6" font-weight="700" font-family="'Segoe UI', Arial" fill="#2f7ec4">
+      <text x="2.4" y="13.4" text-anchor="middle" font-size="5.4" font-weight="600" fill="currentColor">
         3
       </text>
     </>,
   ),
   indent: I(
+    1.3,
     <>
-      <path d="M7.6 4.2h6.8M7.6 8h6.8M7.6 11.8h6.8" stroke="#7f868d" stroke-width="1.05" />
-      <path d="M1.9 3.4v9.2" stroke="#2f7ec4" stroke-width="1.2" />
-      <path d="M4.4 4.8 7.4 8l-3 3.2-1.4-1.4 1.6-1.8-1.6-1.8z" fill="#2f7ec4" />
+      <path d="M8.4 4.2h5.4M8.4 8h5.4M8.4 11.8h5.4" opacity=".55" />
+      <path d="M2.3 3.4v9.2" />
+      <path d="m4.6 5 2.4 3-2.4 3" />
     </>,
   ),
   outdent: I(
+    1.3,
     <>
-      <path d="M7.6 4.2h6.8M7.6 8h6.8M7.6 11.8h6.8" stroke="#7f868d" stroke-width="1.05" />
-      <path d="M1.9 3.4v9.2" stroke="#2f7ec4" stroke-width="1.2" />
-      <path d="M7.4 4.8 4.4 8l3 3.2 1.4-1.4-1.6-1.8 1.6-1.8z" fill="#2f7ec4" />
+      <path d="M8.4 4.2h5.4M8.4 8h5.4M8.4 11.8h5.4" opacity=".55" />
+      <path d="M2.3 3.4v9.2" />
+      <path d="m7 5-2.4 3 2.4 3" />
     </>,
   ),
   link: I(
+    1.3,
     <>
-      <path d="M6.4 9.6l3.2-3.2" stroke="#2f7ec4" stroke-width="1.4" />
-      <path
-        d="M6.2 11.3l-.8.8a2.4 2.4 0 0 1-3.4-3.4l2.4-2.4a2.4 2.4 0 0 1 3.4 0"
-        fill="none"
-        stroke="#2f7ec4"
-        stroke-width="1.5"
-      />
-      <path
-        d="M9.8 4.7l.8-.8a2.4 2.4 0 0 1 3.4 3.4l-2.4 2.4a2.4 2.4 0 0 1-3.4 0"
-        fill="none"
-        stroke="#2f7ec4"
-        stroke-width="1.5"
-      />
+      <path d="M6.6 9.4a2.6 2.6 0 0 0 3.7 0l1.5-1.5a2.6 2.6 0 0 0-3.7-3.7l-.6.6" />
+      <path d="M9.4 6.6a2.6 2.6 0 0 0-3.7 0L4.2 8.1a2.6 2.6 0 0 0 3.7 3.7l.6-.6" />
     </>,
   ),
   image: I(
+    1.3,
     <>
-      <rect x="1.6" y="3.2" width="12.8" height="9.6" fill="#bfdaf0" stroke="#4a4a4a" />
-      <circle cx="5.2" cy="6" r="1.15" fill="#ffd84a" stroke="#d9a826" stroke-width=".7" />
-      <path d="M1.6 12.8l3.9-4.5 2.8 2.5 2.7-3 3.4 3.6v1.4z" fill="#6fa84a" />
-      <path d="M1.6 12.8l3.9-4.5 2.8 2.5 2.7-3 3.4 3.6" fill="none" stroke="#3f6f2c" stroke-width=".6" />
+      <rect x="2.1" y="3.2" width="11.8" height="9.6" rx="1.4" />
+      <circle cx="5.5" cy="6.5" r="1.05" />
+      <path d="m2.6 11.9 3.5-3.5 2.4 2.3 2.3-2.5 2.4 2.5" />
     </>,
   ),
   table: I(
+    1.3,
     <>
-      <rect x="1.6" y="3.2" width="12.8" height="9.6" fill="#fff" stroke="#4a4a4a" />
-      <rect x="2.1" y="3.7" width="11.8" height="2.4" fill="#c8dcf0" stroke="none" />
-      <path d="M1.6 8.6h12.8M6.2 3.2v9.6M10.2 3.2v9.6" stroke="#8f979f" stroke-width="1" />
+      <rect x="2.1" y="3.2" width="11.8" height="9.6" rx="1.4" />
+      <path d="M2.1 7.9h11.8M6.4 3.2v9.6M10.4 3.2v9.6" />
     </>,
   ),
   hr: I(
+    1.35,
     <>
-      <path d="M2.4 4.4h11.2M2.4 11.6h11.2" stroke="#c8ced4" stroke-width="1" />
-      <path d="M1.6 8h12.8" stroke="#3c3c3c" stroke-width="1.8" />
+      <path d="M2.6 4.3h10.8" opacity=".45" />
+      <path d="M2.6 8h10.8" />
+      <path d="M2.6 11.7h10.8" opacity=".45" />
     </>,
   ),
   search: I(
+    1.35,
     <>
-      <circle cx="6.6" cy="6.6" r="4.2" fill="#e6f0fb" stroke="#3c3c3c" stroke-width="1.3" />
-      <path d="M9.8 9.8l4 4" stroke="#5f666d" stroke-width="1.9" />
-      <path d="M5.1 4.7a2.6 2.6 0 0 1 1.5-.9" fill="none" stroke="#fff" stroke-width="1.1" />
+      <circle cx="7" cy="7" r="4.1" />
+      <path d="m10.1 10.1 3.4 3.4" />
     </>,
   ),
-  word: I(
-    <>
-      <text x="8" y="11.6" text-anchor="middle" font-size="9.4" font-family="Georgia, 'Times New Roman', serif" fill="#1f1f1f">
-        Aa
-      </text>
-    </>,
-  ),
+  word: glyph("Aa", 8.8, { family: "inherit", y: 11.2 }),
   cache: I(
+    1.3,
     <>
-      <rect x="1.6" y="5" width="12.8" height="8.6" fill="#f5c542" stroke="#8a6a20" />
-      <rect x="1.6" y="2.5" width="12.8" height="2.7" fill="#ffd97a" stroke="#8a6a20" />
-      <rect x="3" y="7.3" width="2.3" height="4.6" fill="#fff" stroke="#c79a2c" stroke-width=".9" />
-      <path d="M7 7.9h6.2M7 9.9h6.2M7 11.9h4.2" stroke="#fff" stroke-opacity=".55" stroke-width=".9" />
+      <rect x="2.3" y="3.4" width="11.4" height="9.2" rx="1.4" />
+      <path d="M4.7 3.4v9.2" opacity=".5" />
+      <path d="M6.7 6.6h5.4M6.7 9.1h3.6" />
     </>,
   ),
 };
 
-function Btn(props: {
-  icon: string;
+export function Btn(props: {
+  icon?: JSX.Element;
   title: string;
   disabled?: boolean;
-  onClick: () => void;
+  onClick?: () => void;
 }) {
   return (
     <button
       class="tb-btn"
       title={props.title}
       disabled={props.disabled}
-      onClick={props.onClick}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => props.onClick?.()}
     >
-      {icons[props.icon]}
+      {props.icon}
     </button>
   );
 }
 
-export default function Toolbar(props: Props) {
-  const fmt = () => props.canFormat;
+/** 格式工具条：标题栏「Aa」弹层里用，横向排列、可换行 */
+export default function FormatBar(props: {
+  hasTab: boolean;
+  canFormat: boolean;
+  onAction: (id: string) => void;
+}) {
+  const off = () => !props.hasTab || !props.canFormat;
   return (
-    <div class="toolbar">
-      <div class="tb-group">
-        <Btn icon="new" title="新建 (Ctrl+N)" onClick={() => props.onAction("file.new")} />
-        <Btn icon="open" title="打开文件 (Ctrl+O)" onClick={() => props.onAction("file.open")} />
-        <Btn
-          icon="save"
-          title="保存 (Ctrl+S)"
-          disabled={!props.hasTab}
-          onClick={() => props.onAction("file.save")}
-        />
+    <div class="format-bar">
+      <div class="fb-group">
+        <Btn title="加粗 Ctrl+B" icon={icons.bold} disabled={off()} onClick={() => props.onAction("fmt.bold")} />
+        <Btn title="斜体 Ctrl+I" icon={icons.italic} disabled={off()} onClick={() => props.onAction("fmt.italic")} />
+        <Btn title="行内代码" icon={icons.code} disabled={off()} onClick={() => props.onAction("fmt.code")} />
+        <Btn title="引用" icon={icons.quote} disabled={off()} onClick={() => props.onAction("fmt.quote")} />
       </div>
-      <div class="tb-sep" />
-      <div class="tb-group">
-        <Btn
-          icon="undo"
-          title="撤销 (Ctrl+Z)"
-          disabled={!fmt()}
-          onClick={() => props.onAction("edit.undo")}
-        />
-        <Btn
-          icon="redo"
-          title="重做 (Ctrl+Y)"
-          disabled={!fmt()}
-          onClick={() => props.onAction("edit.redo")}
-        />
+      <div class="fb-sep" />
+      <div class="fb-group">
+        <Btn title="一级标题" icon={icons.h1} disabled={off()} onClick={() => props.onAction("fmt.h1")} />
+        <Btn title="二级标题" icon={icons.h2} disabled={off()} onClick={() => props.onAction("fmt.h2")} />
       </div>
-      <div class="tb-sep" />
-      <div class="tb-group">
-        <Btn
-          icon="bold"
-          title="加粗 (Ctrl+B)"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.bold")}
-        />
-        <Btn
-          icon="italic"
-          title="斜体 (Ctrl+I)"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.italic")}
-        />
-        <Btn
-          icon="code"
-          title="行内代码"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.code")}
-        />
-        <Btn
-          icon="quote"
-          title="引用"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.quote")}
-        />
+      <div class="fb-sep" />
+      <div class="fb-group">
+        <Btn title="无序列表" icon={icons.ul} disabled={off()} onClick={() => props.onAction("fmt.ul")} />
+        <Btn title="有序列表" icon={icons.ol} disabled={off()} onClick={() => props.onAction("fmt.ol")} />
+        <Btn title="增加缩进" icon={icons.indent} disabled={off()} onClick={() => props.onAction("fmt.indent")} />
+        <Btn title="减少缩进" icon={icons.outdent} disabled={off()} onClick={() => props.onAction("fmt.outdent")} />
       </div>
-      <div class="tb-sep" />
-      <div class="tb-group">
-        <Btn
-          icon="h1"
-          title="一级标题"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.h1")}
-        />
-        <Btn
-          icon="h2"
-          title="二级标题"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.h2")}
-        />
-        <Btn
-          icon="ul"
-          title="无序列表"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.ul")}
-        />
-        <Btn
-          icon="ol"
-          title="有序列表"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.ol")}
-        />
-      </div>
-      <div class="tb-sep" />
-      <div class="tb-group">
-        <Btn
-          icon="outdent"
-          title="减少缩进"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.outdent")}
-        />
-        <Btn
-          icon="indent"
-          title="增加缩进"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.indent")}
-        />
-        <Btn
-          icon="link"
-          title="插入链接"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.link")}
-        />
-        <Btn
-          icon="image"
-          title="插入图片"
-          onClick={() => props.onAction("insert.image")}
-        />
-        <Btn
-          icon="table"
-          title="插入表格"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.table")}
-        />
-        <Btn
-          icon="hr"
-          title="插入分隔线"
-          disabled={!fmt()}
-          onClick={() => props.onAction("fmt.hr")}
-        />
-      </div>
-
-      <div class="tb-right">
-        <div class="view-switch">
-          <button
-            classList={{ "view-btn": true, active: props.view === "source" }}
-            disabled={!props.hasTab}
-            onClick={() => props.onView("source")}
-            title="只写 markdown"
-          >
-            源码
-          </button>
-          <button
-            classList={{ "view-btn": true, active: props.view === "split" }}
-            disabled={!props.hasTab}
-            onClick={() => props.onView("split")}
-            title="左边写源码，右边实时预览"
-          >
-            双栏
-          </button>
-          <button
-            classList={{ "view-btn": true, active: props.view === "rich" }}
-            disabled={!props.hasTab}
-            onClick={() => props.onView("rich")}
-            title="在预览上直接改排版"
-          >
-            编辑
-          </button>
-        </div>
-        <Show when={props.tabsCount > 0}>
-          <span class="tb-hint">
-            {props.tabsCount}/30
-          </span>
-        </Show>
-        <Btn
-          icon="search"
-          title="文档内查找 (Ctrl+F)"
-          disabled={props.view === "rich"}
-          onClick={() => props.onAction("doc.search")}
-        />
-        <Btn icon="word" title="字体设置" onClick={() => props.onAction("app.settings")} />
-        <Btn icon="cache" title="资源缓存" onClick={() => props.onAction("app.cache")} />
+      <div class="fb-sep" />
+      <div class="fb-group">
+        <Btn title="链接" icon={icons.link} disabled={off()} onClick={() => props.onAction("fmt.link")} />
+        <Btn title="插入图片" icon={icons.image} disabled={off()} onClick={() => props.onAction("insert.image")} />
+        <Btn title="插入表格" icon={icons.table} disabled={off()} onClick={() => props.onAction("fmt.table")} />
+        <Btn title="分隔线" icon={icons.hr} disabled={off()} onClick={() => props.onAction("fmt.hr")} />
       </div>
     </div>
   );

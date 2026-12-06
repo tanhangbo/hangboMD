@@ -1,0 +1,34 @@
+Windows Registry Editor Version 5.00
+
+; hangboMD 手动注册 .md / .markdown / .textpack 的「打开方式」
+; 用法：把下面三处 EXE 路径改成你自己的安装位置，再双击导入。
+; 安装包（NSIS/MSI）安装时会自动写这些键，只有便携版 exe 才需要手动导入。
+
+[HKEY_CURRENT_USER\Software\Classes\hangboMD.md]
+@="Markdown 文档"
+"Content Type"="text/markdown"
+
+[HKEY_CURRENT_USER\Software\Classes\hangboMD.md\DefaultIcon]
+@="\"C:\\Program Files\\hangboMD\\hangboMD.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\hangboMD.md\shell\open\command]
+@="\"C:\\Program Files\\hangboMD\\hangboMD.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\hangboMD.textpack]
+@="hangboMD TextPack 文档"
+"Content Type"="application/zip"
+
+[HKEY_CURRENT_USER\Software\Classes\hangboMD.textpack\DefaultIcon]
+@="\"C:\\Program Files\\hangboMD\\hangboMD.exe\",0"
+
+[HKEY_CURRENT_USER\Software\Classes\hangboMD.textpack\shell\open\command]
+@="\"C:\\Program Files\\hangboMD\\hangboMD.exe\" \"%1\""
+
+[HKEY_CURRENT_USER\Software\Classes\.md\OpenWithProgids]
+"hangboMD.md"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.markdown\OpenWithProgids]
+"hangboMD.md"=""
+
+[HKEY_CURRENT_USER\Software\Classes\.textpack\OpenWithProgids]
+"hangboMD.textpack"=""

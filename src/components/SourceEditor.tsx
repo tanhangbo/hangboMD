@@ -34,6 +34,8 @@ interface Props {
   fontFamily: string;
   fontSize: number;
   lineHeight: number;
+  /** 深色主题下换一套可读的高亮色 */
+  dark?: boolean;
   onChange: (value: string) => void;
 }
 
@@ -52,7 +54,22 @@ const markdownHighlight = HighlightStyle.define([
   { tag: t.comment, color: "#8a93a3", fontStyle: "italic" },
 ]);
 
-function fontTheme(family: string, size: number, line: number): Extension {
+const markdownHighlightDark = HighlightStyle.define([
+  { tag: t.heading1, color: "#8fb8ff", fontWeight: "700", fontSize: "1.18em" },
+  { tag: t.heading2, color: "#8fb8ff", fontWeight: "700", fontSize: "1.08em" },
+  { tag: t.heading3, color: "#a6c4ff", fontWeight: "640" },
+  { tag: [t.heading4, t.heading5, t.heading6], color: "#b9cbec", fontWeight: "600" },
+  { tag: t.strong, color: "#f2f2f5", fontWeight: "700" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.strikethrough, textDecoration: "line-through", color: "#9a9aa3" },
+  { tag: t.link, color: "#7fb0ff", textDecoration: "underline" },
+  { tag: t.url, color: "#a2a8b8" },
+  { tag: t.monospace, color: "#e6b077" },
+  { tag: t.meta, color: "#aab2c0" },
+  { tag: t.comment, color: "#9a9aa3", fontStyle: "italic" },
+]);
+
+function fontTheme(family: string, size: number, line: number, dark = false): Extension {
   return EditorView.theme({
     "&": { height: "100%", backgroundColor: "transparent" },
     ".cm-scroller": {
@@ -60,15 +77,18 @@ function fontTheme(family: string, size: number, line: number): Extension {
       fontSize: `${Math.round(size)}px`,
       lineHeight: String(line),
     },
-    ".cm-content": { padding: "16px 0 40vh 0" },
+
     ".cm-gutters": {
       backgroundColor: "transparent",
       border: "none",
-      color: "#b3b9c6",
+      color: dark ? "#5f6270" : "#b3b9c6",
     },
-    ".cm-activeLine": { backgroundColor: "rgba(90, 130, 220, 0.045)" },
+    ".cm-activeLine": { backgroundColor: dark ? "rgba(140, 170, 255, 0.07)" : "rgba(90, 130, 220, 0.045)" },
     ".cm-activeLineGutter": { backgroundColor: "transparent" },
-    ".cm-selectionBackground, ::selection": { backgroundColor: "#dbe6ff !important" },
+    ".cm-selectionBackground, ::selection": {
+      backgroundColor: dark ? "rgba(90, 140, 255, 0.34) !important" : "#dbe6ff !important",
+    },
+    ".cm-content": { color: dark ? "#dcdce3" : "#1c2127", padding: "16px 0 40vh 0" },
   });
 }
 
@@ -114,7 +134,7 @@ export default function SourceEditor(props: Props) {
 
   let matches: MatchRange[] = [];
   let searchTimer: number | undefined;
-  const fontCompartment = new Compartment();
+  const themeCompartment = new Compartment();
 
   function recompute(): number {
     matches = [];
@@ -264,16 +284,17 @@ export default function SourceEditor(props: Props) {
           history(),
           EditorView.lineWrapping,
           markdown({ base: markdownLanguage }),
-          syntaxHighlighting(markdownHighlight),
-          searchHighlight,
-          protocolTooltip,
-          fontCompartment.of(
+          themeCompartment.of([
+            syntaxHighlighting(untrack(() => props.dark) ? markdownHighlightDark : markdownHighlight),
             fontTheme(
               untrack(() => props.fontFamily),
               untrack(() => props.fontSize),
               untrack(() => props.lineHeight),
+              untrack(() => props.dark) ?? false,
             ),
-          ),
+          ]),
+          searchHighlight,
+          protocolTooltip,
           placeholder("开始写作…"),
           keymap.of([
             ...defaultKeymap,
@@ -399,14 +420,18 @@ export default function SourceEditor(props: Props) {
     });
   });
 
-  // 字号/行高变化即时应用
+  // 字体 / 字号 / 行高 / 深浅主题变化即时应用
   createEffect(() => {
     const family = props.fontFamily;
     const size = props.fontSize;
     const line = props.lineHeight;
+    const dark = props.dark ?? false;
     if (!view) return;
     view.dispatch({
-      effects: fontCompartment.reconfigure(fontTheme(family, size, line)),
+      effects: themeCompartment.reconfigure([
+        syntaxHighlighting(dark ? markdownHighlightDark : markdownHighlight),
+        fontTheme(family, size, line, dark),
+      ]),
     });
   });
 

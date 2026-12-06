@@ -7,6 +7,7 @@ interface Props {
   tabId: string;
   content: string;
   settings: Settings;
+  dark?: boolean;
   onChange: (value: string) => void;
   onNotify: (message: string) => void;
   onResizeImage?: (src: string, width: number) => void;
@@ -85,6 +86,7 @@ export default function SplitView(props: Props) {
           fontFamily={props.settings.srcFont}
           fontSize={props.settings.srcSize}
           lineHeight={props.settings.srcLine}
+          dark={props.dark}
           onChange={props.onChange}
         />
       </div>

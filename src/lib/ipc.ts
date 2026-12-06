@@ -76,6 +76,7 @@ export const api = {
   storeImageBase64: (data: string, ext: string) =>
     invoke<CacheEntry>("store_image_base64", { data, ext }),
   fetchRemoteImage: (url: string) => invoke<CacheEntry>("fetch_remote_image", { url }),
+  takeLaunchFiles: () => invoke<string[]>("take_launch_files"),
   loadLocalImages: (docPath: string, srcs: string[]) =>
     invoke<LocalImageResult[]>("load_local_images", { docPath, srcs }),
   cacheRead: (name: string) => invoke<CacheData>("cache_read", { name }),

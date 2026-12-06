@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use serde::Serialize;
+use tauri::Emitter;
 use tauri::Manager;
 
 mod cache;
@@ -134,11 +135,7 @@ fn resolve_local_path(doc_path: &str, src: &str) -> Result<std::path::PathBuf, S
     let base = std::path::Path::new(&doc_path)
         .parent()
         .ok_or_else(|| "文档目录不存在".to_string())?;
-    // PathBuf::join 在 Windows 上会插入反斜杠，拼出 "C:/a\b" 这种混用形式；
-    // 统一回正斜杠，保证返回路径稳定（fs 两种都认，但测试/日志里混用容易误判）
-    Ok(std::path::PathBuf::from(
-        base.join(cleaned).to_string_lossy().replace('\\', "/"),
-    ))
+    Ok(base.join(cleaned))
 }
 
 #[tauri::command]
@@ -484,13 +481,53 @@ fn app_data_dir(app: tauri::AppHandle) -> Result<String, String> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// 从命令行里挑出可以打开的文件（Windows 双击 .md / .textpack 就是走 argv）
+fn collect_openable<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
+    args.into_iter()
+        .filter(|arg| !arg.starts_with('-'))
+        .filter(|arg| {
+            let lower = arg.to_lowercase();
+            lower.ends_with(".md") || lower.ends_with(".markdown") || lower.ends_with(".textpack")
+        })
+        .filter(|arg| std::path::Path::new(arg).is_file())
+        .collect()
+}
+
+/// 启动参数里带的文件：前端启动后取走一次
+struct LaunchFiles(std::sync::Mutex<Vec<String>>);
+
+#[tauri::command]
+fn take_launch_files(files: tauri::State<'_, LaunchFiles>) -> Vec<String> {
+    let mut list = files.0.lock().unwrap_or_else(|e| e.into_inner());
+    list.drain(..).collect()
+}
+
 pub fn run() {
+    let initial_files = collect_openable(std::env::args().skip(1));
+
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            // 已经有窗口了：第二次双击只是把路径送过来，不要再开新进程
+            let files = collect_openable(argv);
+            if files.is_empty() {
+                return;
+            }
+            let _ = app.emit("open-files", files);
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
+        .manage(LaunchFiles(std::sync::Mutex::new(initial_files)))
         .manage(Watchers::default())
         .setup(|app| {
             if let Ok(dir) = app.path().app_data_dir() {
                 let _ = std::fs::create_dir_all(dir.join("cache"));
+            }
+            // 标题栏显示版本号，版本只在 Cargo.toml 维护
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_title(&format!("hangboMD {}", env!("CARGO_PKG_VERSION")));
             }
             Ok(())
         })
@@ -512,7 +549,8 @@ pub fn run() {
             app_data_dir,
             cache_path,
             import_attachment,
-            load_local_images
+            load_local_images,
+            take_launch_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running hangboMD");

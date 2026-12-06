@@ -1,7 +1,18 @@
 export type ViewMode = "source" | "split" | "rich";
 export type DocKind = "md" | "textpack";
 
+export type ThemeId = "light" | "orange" | "green" | "dark";
+
+export const THEMES: { id: ThemeId; label: string; swatch: string; dark: boolean }[] = [
+  { id: "light", label: "浅灰", swatch: "#f6f6f8", dark: false },
+  { id: "orange", label: "暖橙", swatch: "#e0722c", dark: false },
+  { id: "green", label: "森林绿", swatch: "#2f7d54", dark: false },
+  { id: "dark", label: "酷黑", swatch: "#1c1c1e", dark: true },
+];
+
 export interface Settings {
+  /** 界面主题（只作用于窗口框架层，编辑区正文配色跟随深浅） */
+  theme: ThemeId;
   srcFont: string;
   srcSize: number;
   srcLine: number;
@@ -29,24 +40,61 @@ export interface TabState {
 }
 
 export const defaultSettings: Settings = {
-  srcFont: '"Cascadia Mono", "JetBrains Mono", Consolas, "Sarasa Mono SC", monospace',
-  srcSize: 15,
-  srcLine: 1.7,
-  prevFont: '"Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif',
-  prevSize: 16,
-  prevLine: 1.75,
+  theme: "light",
+  // 西文优先 Inter（随包分发，OFL 许可）；有 SF Pro（macOS）/苹方时优先用系统原生字形
+  // 等宽栈里千万别混进 Inter（不是等宽字体，会让源码行对不齐）
+  srcFont:
+    '"SF Mono", "JetBrains Mono", "Cascadia Code", "Cascadia Mono", Consolas, "Sarasa Mono SC", monospace',
+  srcSize: 14,
+  srcLine: 1.65,
+  // 拉丁用 Inter，汉字用随包的思源黑体（Noto Sans SC，同一套设计），macOS 上仍优先苹方
+  prevFont:
+    '"Inter", "SF Pro Text", -apple-system, "Segoe UI Variable Text", "PingFang SC", "Source Han Sans SC", "Noto Sans SC", "HarmonyOS Sans SC", "MiSans", "Microsoft YaHei UI", sans-serif',
+  prevSize: 17,
+  prevLine: 1.72,
+  /** 默认铺满（和 Markra 一样的满幅白底），需要页边时再从「视图」里选窄/标准/宽 */
+  paperWidth: 0,
   paper: true,
-  paperWidth: 820,
 };
 
 const STORAGE_KEY = "tpad.settings.v1";
+/** 0.8.0 一次性迁移：老配置里的「标准 820」自动改成默认铺满 */
+const MIGRATE_FULL_KEY = "tpad.settings.paperfull.v1";
+/** 0.9.0 一次性迁移：老的「Segoe UI 16px」默认换成 Inter 排版，用户自己改过的字体不动 */
+const MIGRATE_FONT_KEY = "tpad.settings.typeface.v1";
+/** 1.0.0：把随包思源黑体插进已有字体栈（只换字体，字号行高不动） */
+const MIGRATE_NOTO_KEY = "tpad.settings.notosans.v1";
 
 export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...defaultSettings };
     const parsed = JSON.parse(raw) as Partial<Settings>;
-    return { ...defaultSettings, ...parsed };
+    const merged = { ...defaultSettings, ...parsed };
+    if (!localStorage.getItem(MIGRATE_FULL_KEY)) {
+      localStorage.setItem(MIGRATE_FULL_KEY, "1");
+      if (merged.paperWidth === 820) merged.paperWidth = 0;
+    }
+    if (!localStorage.getItem(MIGRATE_FONT_KEY)) {
+      localStorage.setItem(MIGRATE_FONT_KEY, "1");
+      if (merged.prevFont.includes('"Segoe UI"') && !merged.prevFont.includes("Inter")) {
+        merged.prevFont = defaultSettings.prevFont;
+        merged.prevSize = defaultSettings.prevSize;
+        merged.prevLine = defaultSettings.prevLine;
+      }
+      if (merged.srcFont.includes("Cascadia Mono") && !merged.srcFont.includes("Inter")) {
+        merged.srcFont = defaultSettings.srcFont;
+        merged.srcSize = defaultSettings.srcSize;
+        merged.srcLine = defaultSettings.srcLine;
+      }
+    }
+    if (!localStorage.getItem(MIGRATE_NOTO_KEY)) {
+      localStorage.setItem(MIGRATE_NOTO_KEY, "1");
+      if (!merged.prevFont.includes("Noto Sans SC")) {
+        merged.prevFont = defaultSettings.prevFont;
+      }
+    }
+    return merged;
   } catch {
     return { ...defaultSettings };
   }
