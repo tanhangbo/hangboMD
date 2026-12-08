@@ -12,23 +12,41 @@ function base64ToBlob(b64: string, mime: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
+/** 同时最多 3 张在解码：一次并发十几张、每张几 MB 的 base64 会顶住主线程 */
+const MAX_PARALLEL = 3;
+let running = 0;
+const queue: Array<() => void> = [];
+
+function acquire(): Promise<void> {
+  if (running < MAX_PARALLEL) {
+    running += 1;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => queue.push(resolve));
+}
+
+function release(): void {
+  const next = queue.shift();
+  if (next) next();
+  else running -= 1;
+}
+
 export function cacheUrl(name: string): Promise<string> {
   const cached = resolved.get(name);
   if (cached) return Promise.resolve(cached);
   const pending = inflight.get(name);
   if (pending) return pending;
 
-  const task = api
-    .cacheRead(name)
+  const task = acquire()
+    .then(() => api.cacheRead(name))
     .then(({ mime, data }) => {
       const url = URL.createObjectURL(base64ToBlob(data, mime));
       resolved.set(name, url);
-      inflight.delete(name);
       return url;
     })
-    .catch((err) => {
+    .finally(() => {
       inflight.delete(name);
-      throw err;
+      release();
     });
 
   inflight.set(name, task);

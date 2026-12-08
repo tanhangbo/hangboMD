@@ -91,10 +91,13 @@ async function hydrateImages(root: HTMLElement, tabId: string) {
       img.title = info.perm
         ? `没有访问权限：${info.path} · 用侧栏「打开文件夹」重新选一次该目录，或到 系统设置 → 隐私与安全性 → 文件与文件夹 勾选 hangboMD`
         : `本地图片读取失败：${info.path} · ${info.error}`;
-    } else {
-      // 还没解析完：清掉 src 避免破图，留淡色占位，等 onLocalImagesChanged 再贴
-      img.src = BLANK_PIXEL;
+    } else if (img.dataset.tpBlank !== "1") {
+      // 还没解析完：先给透明像素占位。**必须打标记**——外层 MutationObserver 监听
+      // attributeFilter:["src"]，同一张图反复赋 src 会自己触发自己，把主线程打死
+      // （表现：界面点不动、光标停在手形、只有滚轮还能滚）。
       img.dataset.tpSrc = raw;
+      img.dataset.tpBlank = "1";
+      img.src = BLANK_PIXEL;
       img.classList.add("img-local-loading");
       img.title = "本地图片读取中…";
     }
@@ -413,12 +416,15 @@ export default function RichEditor(props: Props) {
         resolvePath: (name) => api.cachePath(name).catch(() => null),
       });
 
+      let hydrateTimer = 0;
       observer = new MutationObserver(() => {
-        void hydrateImages(hostEl, props.tabId);
+        window.clearTimeout(hydrateTimer);
+        hydrateTimer = window.setTimeout(() => void hydrateImages(hostEl, props.tabId), 60);
       });
       observer.observe(hostEl, { childList: true, subtree: true, attributeFilter: ["src"] });
 
       onCleanup(() => {
+        window.clearTimeout(hydrateTimer);
         detachImageTools?.();
         detachImageTools = null;
         observer?.disconnect();
@@ -441,6 +447,10 @@ export default function RichEditor(props: Props) {
   let detachLocal: (() => void) | null = null;
   onMount(() => {
     detachLocal = onLocalImagesChanged(() => {
+      // 占位图要先把标记摘掉，否则下一次 hydrate 会跳过它们，一直停在透明像素
+      hostEl.querySelectorAll<HTMLImageElement>("img[data-tp-blank]").forEach((img) => {
+        delete img.dataset.tpBlank;
+      });
       if (editor) void hydrateImages(hostEl, props.tabId);
     });
   });

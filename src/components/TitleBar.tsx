@@ -89,6 +89,9 @@ export default function TitleBar(props: Props) {
   }
 
   const [pop, setPop] = createSignal<null | "menu" | "format" | "more" | "theme" | "tabs">(null);
+  // 标签总列表：按按钮实际位置 fixed 定位（贴右/贴左都自动夹回窗口内）
+  const [tabsPos, setTabsPos] = createSignal<{ left: number; top: number } | null>(null);
+  let listBtn!: HTMLButtonElement;
   // 标签右键菜单：按鼠标坐标 fixed 定位
   const [ctx, setCtx] = createSignal<{ x: number; y: number; tabId: string } | null>(null);
 
@@ -218,10 +221,23 @@ export default function TitleBar(props: Props) {
           ＋
         </button>
         <button
+          ref={listBtn}
           class="tbn tl-list"
           classList={{ on: pop() === "tabs" }}
           title="全部标签"
-          onClick={() => toggle("tabs")}
+          onClick={() => {
+            if (pop() === "tabs") {
+              setPop(null);
+              return;
+            }
+            const rect = listBtn.getBoundingClientRect();
+            const panelWidth = 292;
+            setTabsPos({
+              left: Math.max(8, Math.min(rect.right - panelWidth, window.innerWidth - panelWidth - 8)),
+              top: Math.min(rect.bottom + 6, window.innerHeight - 400),
+            });
+            setPop("tabs");
+          }}
         >
           <NavIcon>
             <rect x="2.6" y="3" width="10.8" height="10" rx="1.6" opacity=".5" />
@@ -230,7 +246,14 @@ export default function TitleBar(props: Props) {
         </button>
 
         <Show when={pop() === "tabs"}>
-          <div class="tb-pop tabs-pop" onMouseDown={(event) => event.stopPropagation()}>
+          <div
+            class="tb-pop tabs-pop"
+            style={{
+              left: `${tabsPos()?.left ?? 8}px`,
+              top: `${tabsPos()?.top ?? 38}px`,
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
             <div class="tabs-pop-head">
               <span>标签</span>
               <span class="tabs-pop-count">{props.tabs.length} / 30</span>

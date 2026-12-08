@@ -4651,3 +4651,15 @@ body {
   border-radius: 4px;
   background: var(--c-border, rgba(0, 0, 0, 0.18));
 }
+
+/* 标签总列表改成跟按钮走的浮层，贴左右边都夹回窗口内（原来 right:0 靠左时会溢出） */
+.titlebar .tabs-pop {
+  position: fixed;
+  right: auto;
+  top: auto;
+  z-index: 90;
+}
+
+/* 别让 WebView2 把按下-移动当成本地拖拽（拖起来会把鼠标接管，点哪都没反应） */
+html, body { -webkit-user-drag: none; }
+img, a { -webkit-user-drag: none; }

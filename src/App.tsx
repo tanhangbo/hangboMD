@@ -268,7 +268,13 @@ export default function App() {
       selectTab(existing.id);
       return;
     }
-    if (!guardTabLimit()) return;
+    // 侧栏里连点同一个文件时，读盘还没回来就会连开好几个标签；这里做重入保护
+    if (openingPaths.has(path)) return;
+    openingPaths.add(path);
+    if (!guardTabLimit()) {
+      openingPaths.delete(path);
+      return;
+    }
 
     try {
       const doc = await api.readDoc(path);
@@ -301,6 +307,8 @@ export default function App() {
         return;
       }
       await ask("打开失败", cleanError(err), [{ label: "知道了", value: "ok" }]);
+    } finally {
+      openingPaths.delete(path);
     }
   }
 
@@ -899,6 +907,8 @@ export default function App() {
   }
 
   const cleanups: Array<() => void> = [];
+  /** 正在读盘打开的路径，挡住连点造成的重复打开 */
+  const openingPaths = new Set<string>();
 
   onMount(() => {
     void (async () => {
@@ -944,6 +954,15 @@ export default function App() {
       });
       cleanups.push(unlistenOpen);
     })();
+
+    // Windows/WebView2 下，按下后轻微移动会启动 DOM 原生拖拽（拖文本/拖图片），
+    // 拖拽状态会把鼠标接管：光标变拖拽形、点击全部失效、只有滚轮还能滚。
+    // 文件拖入走 Tauri 的 onDragDropEvent，与 DOM 的 dragstart 无关，禁用不影响。
+    const onDragStart = (event: DragEvent) => {
+      event.preventDefault();
+    };
+    window.addEventListener("dragstart", onDragStart, true);
+    cleanups.push(() => window.removeEventListener("dragstart", onDragStart, true));
 
     const interval = window.setInterval(() => void autoSaveTick(), 1000);
     cleanups.push(() => window.clearInterval(interval));

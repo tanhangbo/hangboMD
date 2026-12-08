@@ -119,28 +119,45 @@ export async function loadLocalImages(
   if (running) await running.catch(() => undefined);
 
   const task = (async () => {
-    const results = await api.loadLocalImages(docPath, pending).catch(() => []);
     const map = bucket(tabId);
     let done = loaded.get(tabId);
     if (!done) {
       done = new Set<string>();
       loaded.set(tabId, done);
     }
-    for (const src of pending) {
-      const hit = results.find((item) => item.src === src);
-      if (!hit) continue;
-      done.add(src);
-      if (hit.error) {
+
+    // 一次只要 4 张：base64 走 IPC 是整串字符串，10 张大图一次回传会有几十 MB，
+    // 光是反序列化就会卡住主线程（表现：点哪都没反应，只有滚轮还动）。
+    const BATCH = 4;
+    for (let start = 0; start < pending.length; start += BATCH) {
+      const batch = pending.slice(start, start + BATCH);
+      const results = await api.loadLocalImages(docPath, batch).catch(() => []);
+      for (const src of batch) {
+        const hit = results.find((item) => item.src === src);
+        if (!hit) continue;
+        done.add(src);
+        if (hit.error) {
+          map.set(src, {
+            path: hit.path || src,
+            error: cleanError(hit.error),
+            perm: isPermissionDenied(hit.error),
+          });
+          continue;
+        }
+        // atob + 逐字节转 Uint8Array 是同步的，大图单独给一帧让出主线程
+        if (hit.data.length > 1_500_000) {
+          await new Promise((resolve) => window.setTimeout(resolve, 0));
+        }
+        const previous = map.get(src);
+        if (previous?.url) URL.revokeObjectURL(previous.url);
         map.set(src, {
-          path: hit.path || src,
-          error: cleanError(hit.error),
-          perm: isPermissionDenied(hit.error),
+          path: hit.path,
+          url: URL.createObjectURL(base64ToBlob(hit.data, hit.mime)),
         });
-        continue;
       }
-      map.set(src, { path: hit.path, url: URL.createObjectURL(base64ToBlob(hit.data, hit.mime)) });
+      // 每批都通知：图分批出现，比"等全部解完一起蹦出来"感觉快，重绘有 120ms 合并
+      notify();
     }
-    if (pending.length > 0) notify();
   })();
 
   inflight.set(tabId, task);
