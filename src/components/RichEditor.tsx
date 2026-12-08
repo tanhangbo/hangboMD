@@ -25,7 +25,10 @@ import { redo, undo } from "@milkdown/kit/prose/history";
 import { TextSelection } from "@milkdown/kit/prose/state";
 import { cacheUrl } from "../lib/cache";
 import { attachImageTools } from "../lib/imageTools";
-import { isLocalSrc, localImage } from "../lib/localImages";
+import { isLocalSrc, localImage, onLocalImagesChanged } from "../lib/localImages";
+
+const BLANK_PIXEL =
+  "'+BLANK+'";
 import { api } from "../lib/ipc";
 import { normalizeMarkdown } from "../lib/markdownFormat";
 import { registerRichEditor } from "../lib/richBridge";
@@ -85,9 +88,17 @@ async function hydrateImages(root: HTMLElement, tabId: string) {
       img.dataset.tpSrc = raw;
       img.dataset.localPath = info.path;
       img.classList.add("img-broken-local");
-      img.title = `本地图片读取失败：${info.path} · ${info.error}`;
+      img.title = info.perm
+        ? `没有访问权限：${info.path} · 用侧栏「打开文件夹」重新选一次该目录，或到 系统设置 → 隐私与安全性 → 文件与文件夹 勾选 hangboMD`
+        : `本地图片读取失败：${info.path} · ${info.error}`;
+    } else {
+      // 还没解析完：清掉 src 避免破图，留淡色占位，等 onLocalImagesChanged 再贴
+      img.src = BLANK_PIXEL;
+      img.dataset.tpSrc = raw;
+      img.classList.add("img-local-loading");
+      img.title = "本地图片读取中…";
     }
-    // 还没解析完：什么都别改，等解析回来后的下一次 hydrate
+    // 解析完成由 onLocalImagesChanged 触发的下一次 hydrate 收尾
   }
 }
 
@@ -426,7 +437,18 @@ export default function RichEditor(props: Props) {
     editor.action(replaceAll(next, true));
   });
 
-  onCleanup(() => window.clearTimeout(emitTimer));
+  // 本地图片解析完成（首次打开时通常晚于编辑器就绪）→ 补一次贴图
+  let detachLocal: (() => void) | null = null;
+  onMount(() => {
+    detachLocal = onLocalImagesChanged(() => {
+      if (editor) void hydrateImages(hostEl, props.tabId);
+    });
+  });
+  onCleanup(() => {
+    detachLocal?.();
+    detachLocal = null;
+    window.clearTimeout(emitTimer);
+  });
 
   return <div class="preview-scroll rich-scroll" ref={hostEl} />;
 }

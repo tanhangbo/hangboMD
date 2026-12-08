@@ -2,17 +2,43 @@
  * 本地图片：文档里写 `![](images/a.png)`、`![](C:\Pics\a.png)`、`file:///…`
  * 时按文档所在目录解析成绝对路径，读成 blob URL 显示。原始 markdown 一个字都不改。
  */
-import { api } from "./ipc";
+import { api, cleanError, isPermissionDenied } from "./ipc";
 
 export interface LocalImageInfo {
   path: string;
   url?: string;
   error?: string;
+  /** macOS TCC / Windows ACL 没放开这个路径 */
+  perm?: boolean;
 }
 
 const store = new Map<string, Map<string, LocalImageInfo>>();
 const loaded = new Map<string, Set<string>>();
 const inflight = new Map<string, Promise<void>>();
+
+/**
+ * 解析完成后通知视图重绘。
+ * 打开文件的瞬间 Preview / RichEditor 往往已经渲染完，而 `load_local_images`
+ * 还在 IPC 往返中——没有这个通知，图片就一直是"未解析"的占位，直到切标签重建组件。
+ */
+const listeners = new Set<() => void>();
+
+export function onLocalImagesChanged(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function notify(): void {
+  for (const listener of listeners) {
+    try {
+      listener();
+    } catch {
+      /* 单个订阅者出错不影响其他 */
+    }
+  }
+}
 
 const SKIP = /^(tp-cache:|tp-attach:|https?:|data:|blob:|#|\/\/)/i;
 
@@ -105,11 +131,16 @@ export async function loadLocalImages(
       if (!hit) continue;
       done.add(src);
       if (hit.error) {
-        map.set(src, { path: hit.path || src, error: hit.error });
+        map.set(src, {
+          path: hit.path || src,
+          error: cleanError(hit.error),
+          perm: isPermissionDenied(hit.error),
+        });
         continue;
       }
       map.set(src, { path: hit.path, url: URL.createObjectURL(base64ToBlob(hit.data, hit.mime)) });
     }
+    if (pending.length > 0) notify();
   })();
 
   inflight.set(tabId, task);

@@ -1,9 +1,8 @@
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
-import { THEMES, type TabState, type ThemeId, type ViewMode } from "../stores/app";
+import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import type { TabState, ThemeId, ViewMode } from "../stores/app";
 import { baseName } from "../lib/textpack";
 import type { MenuGroup } from "./MenuBar";
 import MenuPanel from "./MenuPanel";
-import FormatBar, { Btn, icons } from "./Toolbar";
 import { winClose, winMinimize, winToggleMaximize } from "../lib/windowCtl";
 
 interface Props {
@@ -21,6 +20,8 @@ interface Props {
   onToggleSidebar: (panel: "tree" | "outline") => void;
   onSelectTab: (id: string) => void;
   onCloseTab: (id: string) => void;
+  onCloseOthers: (id: string) => void;
+  onCloseAll: () => void;
   onNewTab: () => void;
   onView: (view: ViewMode) => void;
   onAction: (id: string) => void;
@@ -34,7 +35,62 @@ const NavIcon = (props: { children: any }) => (
 );
 
 export default function TitleBar(props: Props) {
-  const [pop, setPop] = createSignal<null | "menu" | "format" | "more" | "theme">(null);
+  let tabBar: HTMLDivElement | undefined;
+
+  /** 标签多到溢出时，切换文档要把当前标签滚进视野，否则点不到、看不见。
+      滚动位置吸附到标签起点，避免停在两个标签中间露出半截字。 */
+  function revealActive() {
+    const bar = tabBar;
+    if (!bar) return;
+    const active = bar.querySelector<HTMLElement>(".tl-tab.active");
+    if (!active) return;
+    const br = bar.getBoundingClientRect();
+    const r = active.getBoundingClientRect();
+    if (r.left >= br.left - 1 && r.right <= br.right + 1) {
+      syncOverflowHint();
+      return;
+    }
+    const max = Math.max(0, bar.scrollWidth - bar.clientWidth);
+    const startOf = (el: Element) =>
+      el.getBoundingClientRect().left - br.left + bar.scrollLeft;
+    let target = Math.min(max, Math.max(0, startOf(active)));
+    for (const tab of bar.querySelectorAll(".tl-tab")) {
+      const left = startOf(tab);
+      if (Math.abs(left - target) < 30) target = Math.min(max, Math.max(0, left));
+    }
+    bar.scrollLeft = target;
+    syncOverflowHint();
+  }
+
+  /** active 变了（切换 / 新建 / 关闭）就把当前标签滚进视野 */
+  createEffect(() => {
+    props.activeId;
+    props.tabs.length;
+    requestAnimationFrame(revealActive);
+  });
+
+  /** 溢出侧渐隐：滚到中间时不露出半截标签 */
+  function syncOverflowHint() {
+    const bar = tabBar;
+    if (!bar) return;
+    const has = bar.scrollWidth > bar.clientWidth + 1;
+    bar.classList.toggle("overflow-left", has && bar.scrollLeft > 1);
+    bar.classList.toggle("overflow-right", has && bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 1);
+  }
+
+  /** 竖滚轮转横向，鼠标用户也能滑动标签条 */
+  function onTabWheel(event: WheelEvent) {
+    const bar = tabBar;
+    if (!bar) return;
+    if (bar.scrollWidth <= bar.clientWidth) return;
+    if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    event.preventDefault();
+    bar.scrollLeft += event.deltaY;
+  }
+
+  const [pop, setPop] = createSignal<null | "menu" | "format" | "more" | "theme" | "tabs">(null);
+  // 标签右键菜单：按鼠标坐标 fixed 定位
+  const [ctx, setCtx] = createSignal<{ x: number; y: number; tabId: string } | null>(null);
 
   const active = () => props.tabs.find((tab) => tab.id === props.activeId) ?? null;
 
@@ -48,8 +104,9 @@ export default function TitleBar(props: Props) {
   onMount(() => {
     onDown = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && target.closest(".titlebar")) return;
+      if (target && (target.closest(".titlebar") || target.closest(".ctx-menu"))) return;
       setPop(null);
+      setCtx(null);
     };
     window.addEventListener("mousedown", onDown);
   });
@@ -57,7 +114,7 @@ export default function TitleBar(props: Props) {
     if (onDown) window.removeEventListener("mousedown", onDown);
   });
 
-  function toggle(which: "menu" | "format" | "more" | "theme") {
+  function toggle(which: "menu" | "format" | "more" | "theme" | "tabs") {
     setPop(pop() === which ? null : which);
   }
 
@@ -84,19 +141,6 @@ export default function TitleBar(props: Props) {
             <path d="M1.6 6.2h12.8M5.2 6.2v6.8" />
           </NavIcon>
         </button>
-        <button
-          class="tbn"
-          classList={{ on: props.sidebarPanel === "outline" }}
-          title="大纲"
-          onClick={() => {
-            setPop(null);
-            props.onToggleSidebar("outline");
-          }}
-        >
-          <NavIcon>
-            <path d="M2.2 3.4h11.6M4.4 7h9.4M6.4 10.6h7.4M2.2 14h11.6" opacity=".9" />
-          </NavIcon>
-        </button>
 
         <span class="tb-vline" />
 
@@ -120,7 +164,13 @@ export default function TitleBar(props: Props) {
       </div>
 
       {/* 中：标签列表（横向可滚动，空白处可拖窗口） */}
-      <div class="titlebar-tabs" data-tauri-drag-region>
+      <div
+        class="titlebar-tabs"
+        data-tauri-drag-region
+        ref={tabBar}
+        onWheel={onTabWheel}
+        onScroll={syncOverflowHint}
+      >
         <For each={props.tabs}>
           {(tab) => (
             <div
@@ -128,6 +178,11 @@ export default function TitleBar(props: Props) {
               classList={{ active: tab.id === props.activeId }}
               title={tab.path ?? "未保存的新文档"}
               onClick={() => props.onSelectTab(tab.id)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setPop(null);
+                setCtx({ x: event.clientX, y: event.clientY, tabId: tab.id });
+              }}
             >
               <Show when={tab.kind === "textpack"}>
                 <span class="tl-kind">TP</span>
@@ -149,6 +204,9 @@ export default function TitleBar(props: Props) {
             </div>
           )}
         </For>
+      </div>
+
+      <div class="tab-tools">
         <button
           class="tl-new"
           classList={{ disabled: props.full }}
@@ -159,178 +217,140 @@ export default function TitleBar(props: Props) {
         >
           ＋
         </button>
-      </div>
-
-      {/* 右：撤销重做 / 格式 / 视图 / 搜索 / 更多 / 窗口按钮 */}
-      <div class="tb-tools">
-        <Btn title="撤销 Ctrl+Z" icon={icons.undo} disabled={!props.hasTab}
-          onClick={() => props.onAction("edit.undo")} />
-        <Btn title="重做 Ctrl+Y" icon={icons.redo} disabled={!props.hasTab}
-          onClick={() => props.onAction("edit.redo")} />
-
-        <span class="tb-vline" />
-
         <button
-          class="tbn"
-          classList={{ on: pop() === "format" }}
-          title="格式工具"
-          disabled={!props.hasTab}
-          onClick={() => toggle("format")}
+          class="tbn tl-list"
+          classList={{ on: pop() === "tabs" }}
+          title="全部标签"
+          onClick={() => toggle("tabs")}
         >
           <NavIcon>
-            <path d="M2.6 12.6h10.8" opacity=".55" />
-            <path d="m3.6 9.6 6.4-6.4 2.2 2.2-6.4 6.4-2.8.6z" opacity=".95" />
+            <rect x="2.6" y="3" width="10.8" height="10" rx="1.6" opacity=".5" />
+            <path d="M5 6.2h6M5 8h6M5 9.8h3.6" />
           </NavIcon>
         </button>
 
-        <Show when={pop() === "format"}>
-          <div class="tb-pop format-pop" onMouseDown={(event) => event.stopPropagation()}>
-            <FormatBar
-              hasTab={props.hasTab}
-              canFormat={props.canFormat}
-              onAction={(id) => {
-                setPop(null);
-                props.onAction(id);
-              }}
-            />
-          </div>
-        </Show>
-
-        <div class="view-switch">
-          <button
-            class="view-btn"
-            classList={{ active: props.view === "source" }}
-            disabled={!props.hasTab}
-            onClick={() => props.onView("source")}
-          >
-            源码
-          </button>
-          <button
-            class="view-btn"
-            classList={{ active: props.view === "split" }}
-            disabled={!props.hasTab}
-            onClick={() => props.onView("split")}
-          >
-            双栏
-          </button>
-          <button
-            class="view-btn"
-            classList={{ active: props.view === "rich" }}
-            disabled={!props.hasTab}
-            onClick={() => props.onView("rich")}
-          >
-            编辑
-          </button>
-        </div>
-
-        <Btn title="查找 Ctrl+F" icon={icons.search} disabled={!props.hasTab}
-          onClick={() => props.onAction("doc.search")} />
-
-        <button
-          class="tbn"
-          classList={{ on: pop() === "theme" }}
-          title="界面主题"
-          onClick={() => toggle("theme")}
-        >
-          <NavIcon>
-            <circle cx="8" cy="8" r="5.4" />
-            <path d="M8 2.6v10.8" opacity=".55" />
-            <circle cx="5.4" cy="5.6" r=".9" fill="currentColor" stroke="none" />
-            <circle cx="10.6" cy="5.6" r=".9" fill="currentColor" stroke="none" />
-            <circle cx="5.4" cy="10.4" r=".9" fill="currentColor" stroke="none" />
-          </NavIcon>
-        </button>
-
-        <Show when={pop() === "theme"}>
-          <div class="tb-pop theme-pop" onMouseDown={(event) => event.stopPropagation()}>
-            <div class="theme-head">界面主题</div>
-            <div class="theme-grid">
-              <For each={THEMES}>
-                {(item) => (
-                  <button
-                    class="theme-cell"
-                    classList={{ active: props.theme === item.id }}
+        <Show when={pop() === "tabs"}>
+          <div class="tb-pop tabs-pop" onMouseDown={(event) => event.stopPropagation()}>
+            <div class="tabs-pop-head">
+              <span>标签</span>
+              <span class="tabs-pop-count">{props.tabs.length} / 30</span>
+            </div>
+            <div class="tabs-pop-list">
+              <For each={props.tabs}>
+                {(tab) => (
+                  <div
+                    class="tp-row"
+                    classList={{ active: tab.id === props.activeId }}
                     onClick={() => {
-                      props.onTheme(item.id);
+                      props.onSelectTab(tab.id);
                       setPop(null);
                     }}
                   >
-                    <span class="theme-swatch" style={{ background: item.swatch }} />
-                    <span class="theme-label">{item.label}</span>
-                    <Show when={props.theme === item.id}>
-                      <span class="theme-tick">✓</span>
+                    <Show when={tab.kind === "textpack"}>
+                      <span class="tp-kind">TP</span>
                     </Show>
-                  </button>
+                    <span class="tp-name">{titleOf(tab)}</span>
+                    <Show when={tab.content !== tab.saved}>
+                      <span class="doc-dirty" title="有未保存的修改" />
+                    </Show>
+                    <button
+                      class="tp-close"
+                      title="关闭标签"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        props.onCloseTab(tab.id);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
                 )}
               </For>
             </div>
-            <div class="theme-foot">只换框架配色，正文跟随深浅</div>
           </div>
         </Show>
-
-        <button
-          class="tbn"
-          classList={{ on: pop() === "more" }}
-          title="更多"
-          onClick={() => toggle("more")}
-        >
-          <NavIcon>
-            <circle cx="3.2" cy="8" r="1.1" fill="currentColor" stroke="none" />
-            <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
-            <circle cx="12.8" cy="8" r="1.1" fill="currentColor" stroke="none" />
-          </NavIcon>
-        </button>
-
-        <Show when={pop() === "more"}>
-          <div class="tb-pop more-pop" onMouseDown={(event) => event.stopPropagation()}>
-            <div class="more-row" onClick={() => { setPop(null); props.onAction("file.new"); }}>
-              <span>新建</span><span class="more-key">Ctrl+N</span>
-            </div>
-            <div class="more-row" onClick={() => { setPop(null); props.onAction("file.open"); }}>
-              <span>打开…</span><span class="more-key">Ctrl+O</span>
-            </div>
-            <div class="more-row" onClick={() => { setPop(null); props.onAction("file.save"); }}>
-              <span>保存</span><span class="more-key">Ctrl+S</span>
-            </div>
-            <div class="more-row" onClick={() => { setPop(null); props.onAction("file.saveas"); }}>
-              <span>另存为…</span><span class="more-key">Ctrl+Shift+S</span>
-            </div>
-            <div class="more-sep" />
-            <div class="more-row" onClick={() => { setPop(null); props.onAction("app.settings"); }}>
-              <span>字体设置</span>
-            </div>
-            <div class="more-row" onClick={() => { setPop(null); props.onAction("app.cache"); }}>
-              <span>资源缓存</span>
-            </div>
-            <div class="more-row" onClick={() => { setPop(null); props.onAction("help.shortcuts"); }}>
-              <span>快捷键</span>
-            </div>
-            <div class="more-row" onClick={() => { setPop(null); props.onAction("help.about"); }}>
-              <span>关于 hangboMD</span><span class="more-key">v{props.version}</span>
-            </div>
-          </div>
-        </Show>
-
-        <span class="tb-vline" />
-
-        <div class="win-ctl">
-          <button class="wc" title="最小化" onClick={() => void winMinimize()}>
-            <svg viewBox="0 0 10 10" width="10" height="10">
-              <path d="M2 5h6" stroke="currentColor" stroke-width="1" />
-            </svg>
-          </button>
-          <button class="wc" title="最大化 / 还原" onClick={() => void winToggleMaximize()}>
-            <svg viewBox="0 0 10 10" width="10" height="10">
-              <rect x="2" y="2" width="6" height="6" fill="none" stroke="currentColor" stroke-width="1" />
-            </svg>
-          </button>
-          <button class="wc close" title="关闭" onClick={() => void winClose()}>
-            <svg viewBox="0 0 10 10" width="10" height="10">
-              <path d="M2.4 2.4 7.6 7.6M7.6 2.4 2.4 7.6" stroke="currentColor" stroke-width="1" />
-            </svg>
-          </button>
-        </div>
       </div>
+
+      {/* 拖拽留白：标签开到上限也始终留出一段能拖动窗口的空白，双击最大化 */}
+      <div
+        class="tb-drag"
+        data-tauri-drag-region
+        title="拖动可移动窗口，双击最大化"
+        onDblClick={() => void winToggleMaximize()}
+      />
+
+      <div class="win-ctl">
+        <button class="wc" title="最小化" onClick={() => void winMinimize()}>
+          <svg viewBox="0 0 10 10" width="10" height="10">
+            <path d="M2 5h6" stroke="currentColor" stroke-width="1" />
+          </svg>
+        </button>
+        <button class="wc" title="最大化 / 还原" onClick={() => void winToggleMaximize()}>
+          <svg viewBox="0 0 10 10" width="10" height="10">
+            <rect x="2" y="2" width="6" height="6" fill="none" stroke="currentColor" stroke-width="1" />
+          </svg>
+        </button>
+        <button class="wc close" title="关闭" onClick={() => void winClose()}>
+          <svg viewBox="0 0 10 10" width="10" height="10">
+            <path d="M2.4 2.4 7.6 7.6M7.6 2.4 2.4 7.6" stroke="currentColor" stroke-width="1" />
+          </svg>
+        </button>
+      </div>
+
+      {/* 标签右键：关闭 / 关闭其他 / 关闭全部 */}
+      <Show when={ctx()}>
+        {(menu) => (
+          <div
+            class="ctx-menu"
+            style={{
+              left: `${Math.min(menu().x, window.innerWidth - 186)}px`,
+              top: `${Math.min(menu().y, window.innerHeight - 148)}px`,
+            }}
+            onMouseDown={(event) => event.stopPropagation()}
+          >
+            <div
+              class="ctx-row"
+              onClick={() => {
+                const id = menu().tabId;
+                setCtx(null);
+                props.onSelectTab(id);
+              }}
+            >
+              切换到此标签
+            </div>
+            <div class="ctx-sep" />
+            <div
+              class="ctx-row"
+              onClick={() => {
+                const id = menu().tabId;
+                setCtx(null);
+                props.onCloseTab(id);
+              }}
+            >
+              关闭
+            </div>
+            <div
+              class="ctx-row"
+              onClick={() => {
+                const id = menu().tabId;
+                setCtx(null);
+                props.onCloseOthers(id);
+              }}
+            >
+              关闭其他
+            </div>
+            <div
+              class="ctx-row"
+              onClick={() => {
+                setCtx(null);
+                props.onCloseAll();
+              }}
+            >
+              关闭全部
+            </div>
+          </div>
+        )}
+      </Show>
     </div>
   );
 }

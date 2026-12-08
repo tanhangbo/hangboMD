@@ -65,6 +65,22 @@ export interface PackSummary {
   bytes: number;
 }
 
+/** 后端对没权限的错误会加这个前缀；macOS 上用户没授权时系统不会自己弹框。 */
+export const PERMISSION_PREFIX = "PERMISSION_DENIED|";
+
+export function isPermissionDenied(err: unknown): boolean {
+  const text = String(err);
+  return (
+    text.startsWith(PERMISSION_PREFIX) ||
+    /operation not permitted|permission denied|os error 1\b|os error 13\b|拒绝访问|没有权限|权限不足/i.test(text)
+  );
+}
+
+/** 去掉前缀，留给界面展示的干净文案 */
+export function cleanError(err: unknown): string {
+  return String(err).split(PERMISSION_PREFIX).join("");
+}
+
 export const api = {
   listDir: (path: string) => invoke<DirEntry[]>("list_dir", { path }),
   readDoc: (path: string) => invoke<OpenedDoc>("read_document", { path }),
@@ -77,6 +93,7 @@ export const api = {
     invoke<CacheEntry>("store_image_base64", { data, ext }),
   fetchRemoteImage: (url: string) => invoke<CacheEntry>("fetch_remote_image", { url }),
   takeLaunchFiles: () => invoke<string[]>("take_launch_files"),
+  openPrivacySettings: () => invoke<void>("open_privacy_settings"),
   loadLocalImages: (docPath: string, srcs: string[]) =>
     invoke<LocalImageResult[]>("load_local_images", { docPath, srcs }),
   cacheRead: (name: string) => invoke<CacheData>("cache_read", { name }),

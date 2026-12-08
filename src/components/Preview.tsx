@@ -1,4 +1,8 @@
 import { createEffect, onCleanup, onMount } from "solid-js";
+
+/** 1×1 透明像素：占位期间给 img 一个能加载的 src，避免 webview 画破图图标 */
+const BLANK_PIXEL =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 import { save } from "@tauri-apps/plugin-dialog";
 import { api } from "../lib/ipc";
 import { cacheUrl } from "../lib/cache";
@@ -8,7 +12,7 @@ import { slugify } from "../lib/outline";
 import { attachmentCacheName } from "../lib/textpack";
 import { bridge } from "../lib/bridge";
 import { remoteError } from "../lib/remoteStatus";
-import { isLocalSrc, localImage } from "../lib/localImages";
+import { isLocalSrc, localImage, onLocalImagesChanged } from "../lib/localImages";
 import type { Settings } from "../stores/app";
 
 interface Props {
@@ -148,10 +152,23 @@ export default function Preview(props: Props) {
             img.src = info.url;
           } else if (info?.error) {
             img.classList.add("img-broken-remote");
-            markFailed(img, `本地路径：${info.path} · ${info.error}`);
+            if (info.perm) {
+              // macOS 只授权了 md 文件本身，同目录的 assets/ 没有权限：
+              // 说清"怎么办"，而不是把 os error 直接摊给用户
+              markFailed(
+                img,
+                `没有访问权限 · ${info.path}\n授权：在 侧栏 → 打开文件夹 里重新选一次这个目录，或到 系统设置 → 隐私与安全性 → 文件与文件夹 勾选 hangboMD`,
+              );
+              img.classList.add("img-broken-perm");
+            } else {
+              markFailed(img, `本地路径：${info.path} · ${info.error}`);
+            }
           } else {
-            // 还没解析完：先别让 webview 按 app 协议去请求相对路径
-            img.classList.add("img-broken-remote");
+            // 还没解析完：别让 webview 按 app 协议去请求相对路径（会画成破图），
+            // 先清空 src 留一块淡色占位，解析完成的通知回来后再贴 blob
+            img.src = BLANK_PIXEL;
+            img.classList.add("img-broken-remote", "img-local-loading");
+            img.title = "本地图片读取中…";
           }
         }
       }),
@@ -229,6 +246,7 @@ export default function Preview(props: Props) {
   });
 
   let detachImages: (() => void) | null = null;
+  let detachLocal: (() => void) | null = null;
 
   onMount(() => {
     detachImages = attachImageTools(bodyEl, {
@@ -244,9 +262,15 @@ export default function Preview(props: Props) {
       if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
     };
     void paint(props.content);
+    // 本地图片解析完成（首次打开时通常晚于渲染）→ 重绘一次，否则一直是"未落盘"占位
+    detachLocal = onLocalImagesChanged(() => {
+      void paint(props.content);
+    });
   });
 
   onCleanup(() => {
+    detachLocal?.();
+    detachLocal = null;
     window.clearTimeout(timer);
     detachImages?.();
     detachImages = null;

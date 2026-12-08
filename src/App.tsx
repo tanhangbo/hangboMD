@@ -17,8 +17,9 @@ import { type MenuGroup } from "./components/MenuBar";
 import TitleBar from "./components/TitleBar";
 import SplitView from "./components/SplitView";
 import type { SidebarPanel } from "./components/Sidebar";
+import type { ThemeId } from "./stores/app";
 
-import { api, type CacheEntry, type OpenedDoc } from "./lib/ipc";
+import { api, cleanError, isPermissionDenied, type CacheEntry, type OpenedDoc } from "./lib/ipc";
 import { bridge } from "./lib/bridge";
 import { extractOutline, type OutlineItem } from "./lib/outline";
 import { clearRemoteError, setRemoteError } from "./lib/remoteStatus";
@@ -39,7 +40,12 @@ import {
   type ViewMode,
 } from "./stores/app";
 
-function buildMenus(paper: boolean, paperWidth: number): MenuGroup[] {
+function buildMenus(
+  paper: boolean,
+  paperWidth: number,
+  theme: ThemeId,
+  sidebar: SidebarPanel | null,
+): MenuGroup[] {
   return [
   {
     label: "文件",
@@ -66,6 +72,15 @@ function buildMenus(paper: boolean, paperWidth: number): MenuGroup[] {
       { separator: true },
       { id: "edit.selectall", label: "全选", shortcut: "Ctrl+A" },
       { id: "doc.search", label: "查找", shortcut: "Ctrl+F" },
+      { separator: true },
+      { id: "fmt.bold", label: "加粗", shortcut: "Ctrl+B" },
+      { id: "fmt.italic", label: "斜体", shortcut: "Ctrl+I" },
+      { id: "fmt.code", label: "行内代码" },
+      { id: "fmt.quote", label: "引用" },
+      { id: "fmt.h1", label: "一级标题" },
+      { id: "fmt.h2", label: "二级标题" },
+      { id: "fmt.ul", label: "无序列表" },
+      { id: "fmt.ol", label: "有序列表" },
     ],
   },
   {
@@ -96,6 +111,15 @@ function buildMenus(paper: boolean, paperWidth: number): MenuGroup[] {
       { separator: true },
       { id: "app.settings", label: "字体设置" },
       { id: "app.cache", label: "资源缓存" },
+      { separator: true },
+      { id: "view.side.files", label: "侧栏：文件列表", checked: sidebar === "tree" },
+      { id: "view.side.outline", label: "侧栏：大纲", checked: sidebar === "outline" },
+      { id: "view.side.hide", label: "隐藏侧栏", checked: sidebar === null },
+      { separator: true },
+      { id: "theme.light", label: "主题：浅灰", checked: theme === "light" },
+      { id: "theme.orange", label: "主题：暖橙", checked: theme === "orange" },
+      { id: "theme.green", label: "主题：森林绿", checked: theme === "green" },
+      { id: "theme.dark", label: "主题：酷黑", checked: theme === "dark" },
     ],
   },
   {
@@ -149,6 +173,8 @@ export default function App() {
   const [showSettings, setShowSettings] = createSignal(false);
   // 侧栏面板：null = 折叠（默认折叠，像 Obsidian 那样点图标展开、再点收起）
   const [sidebarPanel, setSidebarPanel] = createSignal<SidebarPanel | null>(null);
+  // 侧栏重扫计数：同一目录下切标签时也要把目录里的其他文件重新列一遍
+  const [dirTick, setDirTick] = createSignal(0);
   const [showCache, setShowCache] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
 
@@ -222,10 +248,24 @@ export default function App() {
     return { content, layout, names };
   }
 
+  /** 目录跟着当前文档走：切到另一个标签时，左侧树换成它所在的文件夹并重扫 */
+  function syncDirToTab(tab: TabState | undefined) {
+    if (!tab?.path) return;
+    const dir = dirName(tab.path);
+    if (state.rootDir !== dir) setState("rootDir", dir);
+    // 同目录也要重扫，否则别处新增/删除的 md 看不到
+    setDirTick((n) => n + 1);
+  }
+
+  function selectTab(id: string) {
+    setState("activeId", id);
+    syncDirToTab(state.tabs.find((tab) => tab.id === id));
+  }
+
   async function openPath(path: string) {
     const existing = state.tabs.find((tab) => tab.path === path);
     if (existing) {
-      setState("activeId", existing.id);
+      selectTab(existing.id);
       return;
     }
     if (!guardTabLimit()) return;
@@ -246,6 +286,7 @@ export default function App() {
       setState("tabs", (tabs) => [...tabs, tab]);
       setState("activeId", tab.id);
       setState("rootDir", dirName(path));
+      setDirTick((n) => n + 1);
       // 打开文件就把左侧文件面板带出来（Markra 那样一直能看见目录）
       setSidebarPanel("tree");
       void api.watchFile(path).catch(() => {});
@@ -255,7 +296,11 @@ export default function App() {
       // 同时解析文档里的本地图片（相对路径 / 绝对路径 / file://）
       void loadLocalImages(tab.id, tab.path ?? "", tab.content);
     } catch (err) {
-      await ask("打开失败", String(err), [{ label: "知道了", value: "ok" }]);
+      if (isPermissionDenied(err)) {
+        await askPermission(dirName(path));
+        return;
+      }
+      await ask("打开失败", cleanError(err), [{ label: "知道了", value: "ok" }]);
     }
   }
 
@@ -297,10 +342,58 @@ export default function App() {
     if (state.activeId === id) {
       const next = remaining[Math.min(index, remaining.length - 1)];
       setState("activeId", next ? next.id : null);
+      syncDirToTab(next);
     }
     if (path && !remaining.some((item) => item.path === path)) {
       void api.unwatchFile(path).catch(() => {});
     }
+  }
+
+  /** 关闭除 id 之外的所有标签；有未保存的只弹一次汇总确认 */
+  async function closeOthers(id: string) {
+    const others = state.tabs.filter((tab) => tab.id !== id);
+    if (others.length === 0) return;
+    const unsaved = others.filter((tab) => tab.content !== tab.saved);
+    if (unsaved.length > 0) {
+      const answerValue = await ask(
+        "未保存的修改",
+        `另外 ${unsaved.length} 个标签有未保存的修改，关闭后会丢失。`,
+        [
+          { label: "取消", value: "cancel" },
+          { label: "关闭其他", value: "close", danger: true },
+        ],
+      );
+      if (answerValue !== "close") return;
+    }
+    const keep = state.tabs.find((tab) => tab.id === id);
+    for (const tab of others) {
+      if (tab.path) void api.unwatchFile(tab.path).catch(() => {});
+    }
+    setState("tabs", keep ? [keep] : []);
+    setState("activeId", keep ? keep.id : null);
+    if (keep) syncDirToTab(keep);
+  }
+
+  /** 关闭全部标签；未保存的只弹一次汇总确认 */
+  async function closeAll() {
+    if (state.tabs.length === 0) return;
+    const unsaved = state.tabs.filter((tab) => tab.content !== tab.saved);
+    if (unsaved.length > 0) {
+      const answerValue = await ask(
+        "未保存的修改",
+        `${unsaved.length} 个标签有未保存的修改，全部关闭后会丢失。`,
+        [
+          { label: "取消", value: "cancel" },
+          { label: "全部关闭", value: "close", danger: true },
+        ],
+      );
+      if (answerValue !== "close") return;
+    }
+    for (const tab of state.tabs) {
+      if (tab.path) void api.unwatchFile(tab.path).catch(() => {});
+    }
+    setState("tabs", []);
+    setState("activeId", null);
   }
 
   // ── 保存 ──────────────────────────────────────────────────────────
@@ -422,6 +515,7 @@ export default function App() {
     if (wasUnsaved || saveAs) {
       void api.watchFile(target).catch(() => {});
       setState("rootDir", dirName(target));
+      setDirTick((n) => n + 1);
     }
     const updated = state.tabs.find((item) => item.id === id);
     if (updated) publishRefsFor(updated);
@@ -1179,6 +1273,21 @@ export default function App() {
         persistSettings(state.settings);
         break;
       }
+      case "view.side.files":
+        toggleSidebarPanel("tree");
+        break;
+      case "view.side.outline":
+        toggleSidebarPanel("outline");
+        break;
+      case "view.side.hide":
+        setSidebarPanel(null);
+        break;
+      case "theme.light":
+      case "theme.orange":
+      case "theme.green":
+      case "theme.dark":
+        updateSettings({ theme: id.split(".")[1] as ThemeId });
+        break;
       case "app.settings":
         setShowSettings(true);
         break;
@@ -1282,9 +1391,36 @@ export default function App() {
     if (typeof picked === "string") await openPath(picked);
   }
 
+  /** 没权限时的统一引导：macOS 只认系统选择面板上的授权 */
+  async function askPermission(dir: string) {
+    const choice = await ask(
+      "需要文件访问权限",
+      `macOS 没有给 hangboMD 访问「${baseName(dir) || dir}」的权限，这里读不出任何文件。\n\n点「重新选择文件夹」，系统会重新弹出授权框（选中同一个文件夹即可）。\n如果系统已经不再弹框，请到「系统设置 → 隐私与安全性 → 文件与文件夹」里给 hangboMD 打开开关。`,
+      [
+        { label: "重新选择文件夹", value: "pick" },
+        { label: "系统设置", value: "settings" },
+        { label: "知道了", value: "ok" },
+      ],
+    );
+    if (choice === "pick") await pickFolder();
+    else if (choice === "settings") void api.openPrivacySettings().catch(() => {});
+  }
+
   async function pickFolder() {
     const picked = await openDialog({ directory: true, multiple: false, title: "选择文件夹" });
-    if (typeof picked === "string") setState("rootDir", picked);
+    if (typeof picked !== "string") return;
+    try {
+      // 先真读一次：没权限当场说清楚，而不是给个空树
+      await api.listDir(picked);
+      setState("rootDir", picked);
+      setDirTick((n) => n + 1);
+    } catch (err) {
+      if (isPermissionDenied(err)) {
+        await askPermission(picked);
+        return;
+      }
+      await ask("打开文件夹失败", cleanError(err), [{ label: "知道了", value: "ok" }]);
+    }
   }
 
   function updateSettings(patch: Partial<Settings>) {
@@ -1309,14 +1445,16 @@ export default function App() {
         view={active()?.view ?? null}
         canFormat={active() !== null}
         hasTab={active() !== null}
-        groups={buildMenus(state.settings.paper, state.settings.paperWidth)}
+        groups={buildMenus(state.settings.paper, state.settings.paperWidth, state.settings.theme, sidebarPanel())}
         version={APP_VERSION}
         theme={state.settings.theme}
         onTheme={(theme) => updateSettings({ theme })}
         full={state.tabs.length >= MAX_TABS}
         onToggleSidebar={toggleSidebarPanel}
-        onSelectTab={(id) => setState("activeId", id)}
+        onSelectTab={(id) => selectTab(id)}
         onCloseTab={(id) => void closeTab(id)}
+        onCloseOthers={(id) => void closeOthers(id)}
+        onCloseAll={() => void closeAll()}
         onNewTab={newTab}
         onView={setView}
         onAction={runAction}
@@ -1332,6 +1470,7 @@ export default function App() {
           onSettings={() => runAction("app.settings")}
           onCollapse={() => setSidebarPanel(null)}
         rootDir={state.rootDir}
+        tick={dirTick()}
         activePath={active()?.path ?? null}
         outline={outline()}
         onPickFolder={() => void pickFolder()}

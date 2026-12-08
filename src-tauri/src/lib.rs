@@ -21,10 +21,29 @@ struct DirEntry {
     dir: bool,
 }
 
+/// 把"没权限"这类错误打上统一前缀，前端据此弹授权引导而不是普通报错。
+/// macOS 上未经用户授权的目录，read_dir 会直接返回 EPERM/EACCES，
+/// 系统不会自己弹权限框，必须由前端引导用户走一次系统选择面板。
+fn tag_permission(msg: String) -> String {
+    let low = msg.to_lowercase();
+    if low.contains("operation not permitted")
+        || low.contains("permission denied")
+        || low.contains("os error 1")
+        || low.contains("os error 13")
+        || low.contains("拒绝访问")
+        || low.contains("权限")
+    {
+        format!("PERMISSION_DENIED|{}", msg)
+    } else {
+        msg
+    }
+}
+
 #[tauri::command]
 fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
     let mut out = Vec::new();
-    let rd = fs::read_dir(&path).map_err(|e| format!("读取目录失败：{}", e))?;
+    let rd = fs::read_dir(&path)
+        .map_err(|e| tag_permission(format!("读取目录失败：{}", e)))?;
     for entry in rd {
         let entry = match entry {
             Ok(e) => e,
@@ -51,7 +70,21 @@ fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
 
 #[tauri::command]
 fn read_document(app: tauri::AppHandle, path: String) -> Result<textpack::OpenedDoc, String> {
-    textpack::read_document(&app, &path)
+    textpack::read_document(&app, &path).map_err(tag_permission)
+}
+
+/// macOS：把用户送到「隐私与安全性 → 文件与文件夹」页面。
+/// 其他平台直接返回，前端不展示该入口。
+#[tauri::command]
+fn open_privacy_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -163,8 +196,9 @@ async fn load_local_images(
                 out.path = path.to_string_lossy().to_string();
                 let meta = match std::fs::metadata(&path) {
                     Ok(m) => m,
-                    Err(_) => {
-                        out.error = format!("文件不存在：{}", out.path);
+                    Err(e) => {
+                        // metadata 也会因 TCC 未授权而失败，别一律当成"不存在"
+                        out.error = tag_permission(format!("读取失败：{}（{}）", out.path, e));
                         return out;
                     }
                 };
@@ -175,7 +209,7 @@ async fn load_local_images(
                 let bytes = match std::fs::read(&path) {
                     Ok(b) => b,
                     Err(e) => {
-                        out.error = format!("读取失败：{}", e);
+                        out.error = tag_permission(format!("读取失败：{}", e));
                         return out;
                     }
                 };
@@ -550,7 +584,8 @@ pub fn run() {
             cache_path,
             import_attachment,
             load_local_images,
-            take_launch_files
+            take_launch_files,
+            open_privacy_settings
         ])
         .run(tauri::generate_context!())
         .expect("error while running hangboMD");

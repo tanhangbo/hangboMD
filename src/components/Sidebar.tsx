@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { createStore } from "solid-js/store";
-import { api, type DirEntry } from "../lib/ipc";
+import { api, cleanError, isPermissionDenied, type DirEntry } from "../lib/ipc";
 import type { OutlineItem } from "../lib/outline";
 import { baseName } from "../lib/textpack";
 
@@ -12,6 +12,8 @@ interface Props {
   onCollapse: () => void;
   onSettings: () => void;
   rootDir: string | null;
+  /** 每次切换文档时递增，用来强制重扫当前目录 */
+  tick?: number;
   activePath: string | null;
   outline: OutlineItem[];
   onPickFolder: () => void;
@@ -59,16 +61,21 @@ const DocIcon = (props: { pack?: boolean }) => (
 export default function Sidebar(props: Props) {
   const [open, setOpen] = createSignal<Record<string, boolean>>({});
   const [children, setChildren] = createStore<Record<string, DirEntry[]>>({});
+  const [error, setError] = createSignal<string | null>(null);
+
+  const denied = () => error() !== null && isPermissionDenied(error());
 
   async function load(path: string) {
     try {
       const list = await api.listDir(path);
+      if (path === props.rootDir) setError(null);
       setChildren(
         path,
         list.filter((entry) => entry.dir || isDocument(entry.name)),
       );
-    } catch {
+    } catch (err) {
       setChildren(path, []);
+      if (path === props.rootDir) setError(String(err));
     }
   }
 
@@ -78,8 +85,14 @@ export default function Sidebar(props: Props) {
   }
 
   createEffect(() => {
+    // 读一下 tick：切标签时即使目录没变也重扫一遍
+    const tick = props.tick ?? 0;
     const root = props.rootDir;
-    if (!root) return;
+    if (!root) {
+      setError(null);
+      return;
+    }
+    void tick;
     void load(root);
     setOpen((prev) => ({ ...prev, [root]: true }));
   });
@@ -172,13 +185,30 @@ export default function Sidebar(props: Props) {
           </div>
         </Show>
         <div class="tree">
+          <Show when={error()}>
+            <div class="sb-error">
+              <div class="sb-error-title">{denied() ? "没有访问权限" : "读取失败"}</div>
+              <div class="sb-error-msg">
+                {denied()
+                  ? "macOS 没有给 hangboMD 打开这个文件夹的权限。重新选择一次文件夹，系统会弹出授权框。"
+                  : cleanError(error())}
+              </div>
+              <Show when={denied()}>
+                <button class="btn sb-error-btn" onClick={props.onPickFolder}>
+                  重新选择文件夹
+                </button>
+              </Show>
+            </div>
+          </Show>
           <Show
             when={props.rootDir}
             fallback={<div class="empty-hint">打开文件后这里会自动显示所在文件夹</div>}
           >
             <Show
               when={(children[props.rootDir!] ?? []).length > 0}
-              fallback={<div class="empty-hint">这个文件夹里没有 .md / .textpack</div>}
+              fallback={
+                error() ? null : <div class="empty-hint">这个文件夹里没有 .md / .textpack</div>
+              }
             >
               <For each={children[props.rootDir!] ?? []}>
                 {(entry) => <Node entry={entry} depth={0} />}

@@ -1,19 +1,18 @@
 [package]
 name = "hangbo-md"
-version = "1.3.0"
+version = "1.8.0"
 description = "hangboMD - 轻量本地 Markdown 编辑器"
-author = "hangbo"
+authors = ["hangbo"]
 edition = "2021"
 rust-version = "1.77.2"
 
 [lib]
 name = "hangbo_md_lib"
-# 桌面构建只需要 rlib（main.rs 调 hangbo_md_lib::run()）。
-# cdylib 是 Tauri 移动端（Android/iOS）用的；在 Windows + GNU 工具链下它会导出
-# 全部符号，符号数超过 PE 的 65535 导出序号上限就会链接失败
-# （ld.exe: error: export ordinal too large）。若以后要编移动端，改回
-# ["staticlib", "cdylib", "rlib"] 并改用 MSVC 工具链。
-crate-type = ["staticlib", "rlib"]
+# 桌面端只要 rlib：main.rs 里只调用 hangbo_md_lib::run()。
+# 保留 cdylib/staticlib 会在 Windows(MinGW) 下额外产出 DLL，
+# 导出符号超过 PE 格式 65535 个序号的硬上限时报
+# "export ordinal too large"，且 Tauri 桌面构建完全用不到。
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

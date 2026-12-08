@@ -4416,3 +4416,238 @@ body {
 .app-body.no-sidebar .split-view {
   padding: 0 22px;
 }
+
+/* 侧栏：读不出目录时的提示（macOS 权限 / 其他 IO 错误） */
+.sb-error {
+  margin: 8px 10px 4px;
+  padding: 10px 11px 11px;
+  border: 1px solid var(--c-hairline);
+  border-radius: 8px;
+  background: var(--c-shell-soft);
+}
+.sb-error-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--c-text);
+  margin-bottom: 4px;
+}
+.sb-error-msg {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--c-text-dim);
+  word-break: break-word;
+}
+.sb-error-btn {
+  margin-top: 8px;
+  height: 24px;
+  font-size: 11px;
+  padding: 0 8px;
+}
+
+/* ═══════════ 标签溢出与工具区被挤压（1.5.0） ═══════════ */
+
+/* 工具区永远不参与收缩，视图分段按钮不再被压成两行 */
+.tb-tools { flex: 0 0 auto; }
+.view-switch { flex: 0 0 auto; white-space: nowrap; }
+.view-btn { flex: 0 0 auto; white-space: nowrap; }
+.tb-nav { flex: 0 0 auto; }
+
+/* ＋ 挪出滚动区，始终贴在标签条右边可见 */
+.titlebar .tl-new {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  margin: 0 2px 0 1px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--c-text-dim);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.titlebar .tl-new:hover:not(.disabled) { background: var(--c-hover); color: var(--c-text); }
+.titlebar .tl-new.disabled { opacity: 0.4; cursor: default; }
+
+/* 标签条按内容宽度走，＋ 紧跟其后而不是被推到最右；溢出时才收缩滚动 */
+.titlebar-tabs {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+/* 只在溢出那一侧做渐隐，避免切到一半的标签露出半截字 */
+.titlebar-tabs.overflow-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 40px, #000 100%);
+  mask-image: linear-gradient(to right, transparent 0, #000 40px, #000 100%);
+}
+.titlebar-tabs.overflow-right {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 40px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 40px), transparent 100%);
+}
+.titlebar-tabs.overflow-left.overflow-right {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 40px,
+    #000 calc(100% - 40px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 40px,
+    #000 calc(100% - 40px),
+    transparent 100%
+  );
+}
+
+/* ═══════════ 标签总列表 + 标签右键菜单（1.6.0） ═══════════ */
+
+.tab-tools {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+.tl-list {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--c-text-dim);
+}
+.tl-list:hover { background: var(--c-hover); color: var(--c-text); }
+.tl-list.on { background: var(--c-accent-soft); color: var(--c-accent-text); }
+
+.tabs-pop { top: 32px; right: 0; width: 292px; padding: 6px; }
+.tabs-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 7px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--c-faint);
+}
+.tabs-pop-count { font-variant-numeric: tabular-nums; font-weight: 500; }
+.tabs-pop-list {
+  max-height: 336px;
+  overflow-y: auto;
+  margin: 0 -2px;
+  padding: 0 2px;
+}
+.tp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px 0 7px;
+  border-radius: 6px;
+  color: var(--c-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.tp-row:hover { background: var(--c-hover); }
+.tp-row.active { background: var(--c-accent-soft); color: var(--c-accent-text); }
+.tp-kind {
+  padding: 1px 3px;
+  border-radius: 3px;
+  background: var(--c-accent-soft);
+  color: var(--c-accent-text);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1.3;
+}
+.tp-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tp-close {
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--c-faint);
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+}
+.tp-row:hover .tp-close,
+.tp-row.active .tp-close { opacity: 1; }
+.tp-close:hover { background: var(--c-press); color: var(--c-text); }
+
+/* 右键菜单：fixed 跟随鼠标，贴边自动收进窗口 */
+.ctx-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 168px;
+  padding: 5px;
+  border: 1px solid var(--c-pop-border);
+  border-radius: 10px;
+  background: var(--c-pop);
+  backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--c-shadow);
+  animation: pop-in 100ms ease;
+}
+.ctx-row {
+  display: flex;
+  align-items: center;
+  height: 27px;
+  padding: 0 9px;
+  border-radius: 6px;
+  color: var(--c-text);
+  font-size: 12px;
+  cursor: pointer;
+}
+.ctx-row:hover { background: var(--c-accent); color: #fff; }
+.ctx-sep { height: 1px; margin: 4px 4px; background: var(--c-border-soft); }
+
+/* 本地图片没权限时，鼠标给个"可处理"的暗示 */
+.img-broken-perm { cursor: help; }
+.img-failed { white-space: pre-line; }
+
+/* 本地图片"读取中"的占位：不要画成失败样式，只是淡淡一块，等 blob 回来换掉 */
+.preview-body img.img-local-loading,
+.rich-scroll img.img-local-loading {
+  padding: 0;
+  border: 0;
+  background: var(--c-surface-2, #f1f2f4);
+  animation: tp-img-loading 1.15s ease-in-out infinite;
+}
+@keyframes tp-img-loading {
+  0%, 100% { opacity: 0.55; }
+  50% { opacity: 0.9; }
+}
+
+/* ═══════════ 1.8.0 标题栏瘦身：只留文件列表 / 主菜单 / 标签 ═══════════ */
+
+/* 工具组跟在最后一个标签后面，剩下的空间交给拖拽留白 */
+.titlebar .tab-tools { margin-left: 3px; }
+
+/* 拖拽留白：标签开到上限也始终保留一段能拖动窗口的空白，双击最大化 */
+.titlebar .tb-drag {
+  flex: 1 1 64px;
+  min-width: 64px;
+  height: 46px;
+}
+
+/* 视图切换、格式、搜索、主题、更多都搬进主菜单后，这些旧浮层不再渲染 */
+.titlebar .tb-tools { display: none; }
+
+/* 主菜单项变多后（视图组加入侧栏与主题），列表高度跟着窗口走，别把最后一项切一半 */
+.menu-panel .mp-body {
+  max-height: min(460px, calc(100vh - 210px));
+  scrollbar-width: thin;
+}
+.menu-panel .mp-body::-webkit-scrollbar { width: 8px; }
+.menu-panel .mp-body::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--c-border, rgba(0, 0, 0, 0.18));
+}
