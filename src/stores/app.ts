@@ -71,9 +71,13 @@ export function loadSettings(): Settings {
     if (!raw) return { ...defaultSettings };
     const parsed = JSON.parse(raw) as Partial<Settings>;
     const merged = { ...defaultSettings, ...parsed };
+    let migrated = false;
     if (!localStorage.getItem(MIGRATE_FULL_KEY)) {
       localStorage.setItem(MIGRATE_FULL_KEY, "1");
-      if (merged.paperWidth === 820) merged.paperWidth = 0;
+      if (merged.paperWidth === 820) {
+        merged.paperWidth = 0;
+        migrated = true;
+      }
     }
     if (!localStorage.getItem(MIGRATE_FONT_KEY)) {
       localStorage.setItem(MIGRATE_FONT_KEY, "1");
@@ -81,19 +85,28 @@ export function loadSettings(): Settings {
         merged.prevFont = defaultSettings.prevFont;
         merged.prevSize = defaultSettings.prevSize;
         merged.prevLine = defaultSettings.prevLine;
+        migrated = true;
       }
       if (merged.srcFont.includes("Cascadia Mono") && !merged.srcFont.includes("Inter")) {
         merged.srcFont = defaultSettings.srcFont;
         merged.srcSize = defaultSettings.srcSize;
         merged.srcLine = defaultSettings.srcLine;
+        migrated = true;
       }
     }
     if (!localStorage.getItem(MIGRATE_NOTO_KEY)) {
       localStorage.setItem(MIGRATE_NOTO_KEY, "1");
-      if (!merged.prevFont.includes("Noto Sans SC")) {
+      // 只把 Noto 插进“仍然是默认 Inter 栈”的配置里；
+      // 用户自己改过的字体栈（如 Songti SC / Helvetica Neue）一律不动，
+      // 否则每次升级都会把用户的选择悄悄覆盖回默认。
+      if (!merged.prevFont.includes("Noto Sans SC") && merged.prevFont.includes('"Inter"')) {
         merged.prevFont = defaultSettings.prevFont;
+        migrated = true;
       }
     }
+    // 迁移结果必须写回：否则下次启动标记已存在、迁移被跳过，
+    // 读到的还是旧值 —— 用户就会看到“改完字体重启又变回原来的”。
+    if (migrated) persistSettings(merged);
     return merged;
   } catch {
     return { ...defaultSettings };

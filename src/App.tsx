@@ -417,13 +417,13 @@ export default function App() {
             ? "未命名.textpack"
             : "未命名.md"),
         filters: [
-          { name: "Markdown", extensions: ["md"] },
+          { name: "Markdown", extensions: ["md", "markdown"] },
           { name: "TextPack", extensions: ["textpack"] },
         ],
       });
       if (!picked) return null;
       target = picked;
-      if (!/\.(md|textpack)$/i.test(target)) {
+      if (!/\.(md|markdown|textpack)$/i.test(target)) {
         target += tab.kind === "textpack" ? ".textpack" : ".md";
       }
     }
@@ -871,8 +871,10 @@ export default function App() {
   const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|svg|tiff?|ico|avif|heic|jfif)$/i;
 
   async function handleDroppedPaths(paths: string[]) {
-    const documents = paths.filter((path) => /\.(md|textpack)$/i.test(path));
-    const others = paths.filter((path) => !/\.(md|textpack)$/i.test(path));
+    // .markdown 也是 Markdown，之前漏了它会被当成附件插进正文
+    const docRe = /\.(md|markdown|textpack)$/i;
+    const documents = paths.filter((path) => docRe.test(path));
+    const others = paths.filter((path) => !docRe.test(path));
     for (const path of others) {
       if (IMAGE_EXT.test(path)) await insertImageFromPath(path);
       else await insertAttachmentFromPath(path);
@@ -1405,7 +1407,7 @@ export default function App() {
     const picked = await openDialog({
       multiple: false,
       title: "打开 Markdown / TextPack",
-      filters: [{ name: "Markdown / TextPack", extensions: ["md", "textpack"] }],
+      filters: [{ name: "Markdown / TextPack", extensions: ["md", "markdown", "textpack"] }],
     });
     if (typeof picked === "string") await openPath(picked);
   }
@@ -1444,7 +1446,8 @@ export default function App() {
 
   function updateSettings(patch: Partial<Settings>) {
     setState("settings", patch);
-    persistSettings(state.settings);
+    // 合并后再落盘：不要指望 store 代理在写入瞬间就能读出全部新字段
+    persistSettings({ ...state.settings, ...patch });
   }
 
   const statusText = () => {

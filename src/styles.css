@@ -4663,3 +4663,34 @@ body {
 /* 别让 WebView2 把按下-移动当成本地拖拽（拖起来会把鼠标接管，点哪都没反应） */
 html, body { -webkit-user-drag: none; }
 img, a { -webkit-user-drag: none; }
+
+/* 子文件夹读取失败：不能再静默显示成空目录（macOS 权限 / 网络盘断连等） */
+.tree-error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding-right: 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree-error:hover {
+  background: var(--c-hover, rgba(0, 0, 0, 0.04));
+  color: var(--text);
+}
+.tree-error.perm {
+  color: var(--c-accent-text, #b45309);
+}
+.tree-error.empty {
+  cursor: default;
+  color: var(--text-faint);
+  font-style: italic;
+}
+.tree-error.empty:hover {
+  background: transparent;
+  color: var(--text-faint);
+}

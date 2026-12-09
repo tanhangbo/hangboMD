@@ -22,7 +22,7 @@ interface Props {
 }
 
 function isDocument(name: string): boolean {
-  return /\.(md|textpack)$/i.test(name);
+  return /\.(md|markdown|textpack)$/i.test(name);
 }
 
 /** 侧栏小图标：一律 1.4px 单色描边，跟 macOS 的 SF 线条一致 */
@@ -62,6 +62,9 @@ export default function Sidebar(props: Props) {
   const [open, setOpen] = createSignal<Record<string, boolean>>({});
   const [children, setChildren] = createStore<Record<string, DirEntry[]>>({});
   const [error, setError] = createSignal<string | null>(null);
+  /** 每个目录独立的读取错误：子文件夹没权限时不能再静默显示成“空目录” */
+  const [dirErrors, setDirErrors] = createSignal<Record<string, string>>({});
+  const dirError = (path: string) => dirErrors()[path];
 
   const denied = () => error() !== null && isPermissionDenied(error());
 
@@ -69,12 +72,19 @@ export default function Sidebar(props: Props) {
     try {
       const list = await api.listDir(path);
       if (path === props.rootDir) setError(null);
+      setDirErrors((prev) => {
+        if (!prev[path]) return prev;
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
       setChildren(
         path,
-        list.filter((entry) => entry.dir || isDocument(entry.name)),
+        (list as DirEntry[]).filter((entry) => entry.dir || isDocument(entry.name)),
       );
     } catch (err) {
       setChildren(path, []);
+      setDirErrors((prev) => ({ ...prev, [path]: String(err) }));
       if (path === props.rootDir) setError(String(err));
     }
   }
@@ -129,6 +139,27 @@ export default function Sidebar(props: Props) {
           <span class="tree-name">{entry.name}</span>
         </div>
         <Show when={entry.dir && open()[entry.path]}>
+          <Show when={dirError(entry.path)}>
+            {(message) => (
+              <div
+                class="tree-error"
+                classList={{ perm: isPermissionDenied(message()) }}
+                style={{ "padding-left": `${8 + (nodeProps.depth + 1) * 14}px` }}
+                onClick={() => { void load(entry.path); }}
+                title={message()}
+              >
+                {isPermissionDenied(message())
+                  ? "没有访问权限 · 点此重试"
+                  : `读取失败 · 点此重试：${cleanError(message()).slice(0, 60)}`}
+              </div>
+            )}
+          </Show>
+          <Show when={children[entry.path] && !dirError(entry.path) && children[entry.path].length === 0}>
+            <div
+              class="tree-error empty"
+              style={{ "padding-left": `${8 + (nodeProps.depth + 1) * 14}px` }}
+            >空文件夹</div>
+          </Show>
           <For each={children[entry.path] ?? []}>
             {(child) => <Node entry={child} depth={nodeProps.depth + 1} />}
           </For>

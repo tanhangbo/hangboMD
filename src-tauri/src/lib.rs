@@ -587,8 +587,46 @@ pub fn run() {
             take_launch_files,
             open_privacy_settings
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running hangboMD");
+        .build(tauri::generate_context!())
+        .expect("error while building hangboMD")
+        .run(|app, event| {
+            #[cfg(not(target_os = "macos"))]
+            let _ = (&app, &event);
+            // macOS：Finder / 右键「打开方式」里双击文档不会走命令行参数，
+            // 而是由系统把文件以 RunEvent::Opened 的形式送到已运行的应用。
+            // 这里既补发事件（前端已在运行时立刻打开），也塞进 LaunchFiles
+            // （前端还没起来时，等它 onMount 后 take_launch_files 取走）。
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                let files: Vec<String> = urls
+                    .iter()
+                    .filter_map(|url| url.to_file_path().ok())
+                    .map(|path| path.to_string_lossy().to_string())
+                    .filter(|path| {
+                        let lower = path.to_lowercase();
+                        lower.ends_with(".md")
+                            || lower.ends_with(".markdown")
+                            || lower.ends_with(".textpack")
+                    })
+                    .collect();
+                if files.is_empty() {
+                    return;
+                }
+                if let Some(state) = app.try_state::<LaunchFiles>() {
+                    let mut pending = state.0.lock().unwrap_or_else(|e| e.into_inner());
+                    for path in &files {
+                        if !pending.contains(path) {
+                            pending.push(path.clone());
+                        }
+                    }
+                }
+                let _ = app.emit("open-files", files);
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.unminimize();
+                    let _ = window.set_focus();
+                }
+            }
+        });
 }
 
 #[cfg(test)]

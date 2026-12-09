@@ -113,6 +113,15 @@ export default function RichEditor(props: Props) {
   let observer: MutationObserver | null = null;
   let detachImageTools: (() => void) | null = null;
 
+  /** 编辑区的排版：字体/字号/行高改动要立即生效，不能只在建编辑器那一刻设一次 */
+  let richView: HTMLElement | null = null;
+  const applyTypography = () => {
+    if (!richView) return;
+    richView.style.fontFamily = props.settings.prevFont;
+    richView.style.fontSize = `${Math.round(props.settings.prevSize)}px`;
+    richView.style.lineHeight = String(props.settings.prevLine);
+  };
+
   const emit = (raw: string) => {
     const markdown = normalizeMarkdown(raw);
     if (markdown === lastEmitted) return;
@@ -405,9 +414,8 @@ export default function RichEditor(props: Props) {
       const unregister = registerRichEditor(handle);
       created.action((ctx) => {
         const view = ctx.get(editorViewCtx);
-        view.dom.style.fontFamily = props.settings.prevFont;
-        view.dom.style.fontSize = `${Math.round(props.settings.prevSize)}px`;
-        view.dom.style.lineHeight = String(props.settings.prevLine);
+        richView = view.dom;
+        applyTypography();
       });
       void hydrateImages(hostEl, props.tabId);
 
@@ -434,6 +442,14 @@ export default function RichEditor(props: Props) {
         editor = null;
       });
     })();
+  });
+
+  createEffect(() => {
+    // 读一下这三个字段，设置面板里改字体/字号/行高就能立刻看到效果
+    void props.settings.prevFont;
+    void props.settings.prevSize;
+    void props.settings.prevLine;
+    applyTypography();
   });
 
   createEffect(() => {
