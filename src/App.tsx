@@ -32,6 +32,7 @@ import {
   dirName,
 } from "./lib/textpack";
 import {
+  defaultSettings,
   loadSettings,
   persistSettings,
   MAX_TABS,
@@ -984,17 +985,22 @@ export default function App() {
       } else if (event.key.toLowerCase() === "w") {
         event.preventDefault();
         if (state.activeId) void closeTab(state.activeId);
-      } else if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {
-        // Ctrl+= 与 Ctrl+Shift+= 都按放大处理，小键盘加号同样生效
+      } else if (event.key === "=" || event.key === "+") {
+        // Ctrl + =（也就是 Ctrl + +，不用按 Shift 更顺手）
         event.preventDefault();
-        zoomPreviewFont(1);
-      } else if (event.key === "-" || event.key === "_" || event.code === "NumpadSubtract") {
+        zoomFont(event.shiftKey ? 2 : 1);
+      } else if (event.key === "-" || event.key === "_") {
         event.preventDefault();
-        zoomPreviewFont(-1);
+        zoomFont(event.shiftKey ? -2 : -1);
+      } else if (event.key === "0") {
+        event.preventDefault();
+        zoomFont(0);
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    cleanups.push(() => window.removeEventListener("keydown", onKeyDown));
+    // capture 阶段：CodeMirror / ProseMirror 的 keymap 会先吃掉按键，
+    // 缩放要走捕获才能保证在编辑区里按也生效
+    window.addEventListener("keydown", onKeyDown, true);
+    cleanups.push(() => window.removeEventListener("keydown", onKeyDown, true));
 
     // 粘贴位图（截图等）走窗口级兜底，编辑器内的粘贴由 CodeMirror 处理
     const onPaste = (event: ClipboardEvent) => {
@@ -1451,22 +1457,29 @@ export default function App() {
     }
   }
 
+  /** Ctrl + = / - / 0：缩放当前的阅读字号（源码视图调源码，其余调预览/编辑） */
+  const FONT_MIN = 10;
+  const FONT_MAX = 48;
+  function zoomFont(delta: number) {
+    const tab = state.tabs.find((item) => item.id === state.activeId);
+    const source = tab?.view === "source";
+    const key = source ? "srcSize" : "prevSize";
+    const base = Math.round(state.settings[key]);
+    const next = delta === 0
+      ? (source ? defaultSettings.srcSize : defaultSettings.prevSize)
+      : Math.min(FONT_MAX, Math.max(FONT_MIN, base + delta));
+    if (next === base && delta !== 0) {
+      notify(`字号已到${next >= FONT_MAX ? "上限" : "下限"} ${next}px`);
+      return;
+    }
+    updateSettings({ [key]: next } as Partial<Settings>);
+    notify(`${source ? "源码" : "预览"}字号 ${next}px`);
+  }
+
   function updateSettings(patch: Partial<Settings>) {
     setState("settings", patch);
     // 合并后再落盘：不要指望 store 代理在写入瞬间就能读出全部新字段
     persistSettings({ ...state.settings, ...patch });
-  }
-
-  /** Ctrl+加号 / Ctrl+减号：缩放预览与编辑模式的正文字号（沿用 prevSize，随设置持久化） */
-  function zoomPreviewFont(delta: number) {
-    const current = Math.round(state.settings.prevSize);
-    const next = Math.min(40, Math.max(10, current + delta));
-    if (next === current) {
-      notify(`正文字号已到${delta > 0 ? "上" : "下"}限（${current}px）`);
-      return;
-    }
-    updateSettings({ prevSize: next });
-    notify(`正文字号 ${next}px`);
   }
 
   const statusText = () => {

@@ -1,6 +1,6 @@
 [package]
 name = "hangbo-md"
-version = "2.1.0"
+version = "2.2.0"
 description = "hangboMD - 轻量本地 Markdown 编辑器"
 authors = ["hangbo"]
 edition = "2021"

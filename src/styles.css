@@ -4694,3 +4694,26 @@ img, a { -webkit-user-drag: none; }
   background: transparent;
   color: var(--text-faint);
 }
+
+/* 字体快速选择：macOS 上手动敲字体名很容易打错，点一下更省事 */
+.font-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: -2px 0 10px;
+}
+.font-chip {
+  padding: 3px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  cursor: pointer;
+}
+.font-chip:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--c-hover, #f1f1ef);
+}
