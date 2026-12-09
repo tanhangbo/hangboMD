@@ -984,6 +984,13 @@ export default function App() {
       } else if (event.key.toLowerCase() === "w") {
         event.preventDefault();
         if (state.activeId) void closeTab(state.activeId);
+      } else if (event.key === "+" || event.key === "=" || event.code === "NumpadAdd") {
+        // Ctrl+= 与 Ctrl+Shift+= 都按放大处理，小键盘加号同样生效
+        event.preventDefault();
+        zoomPreviewFont(1);
+      } else if (event.key === "-" || event.key === "_" || event.code === "NumpadSubtract") {
+        event.preventDefault();
+        zoomPreviewFont(-1);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -1448,6 +1455,18 @@ export default function App() {
     setState("settings", patch);
     // 合并后再落盘：不要指望 store 代理在写入瞬间就能读出全部新字段
     persistSettings({ ...state.settings, ...patch });
+  }
+
+  /** Ctrl+加号 / Ctrl+减号：缩放预览与编辑模式的正文字号（沿用 prevSize，随设置持久化） */
+  function zoomPreviewFont(delta: number) {
+    const current = Math.round(state.settings.prevSize);
+    const next = Math.min(40, Math.max(10, current + delta));
+    if (next === current) {
+      notify(`正文字号已到${delta > 0 ? "上" : "下"}限（${current}px）`);
+      return;
+    }
+    updateSettings({ prevSize: next });
+    notify(`正文字号 ${next}px`);
   }
 
   const statusText = () => {
