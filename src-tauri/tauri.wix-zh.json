@@ -1,0 +1,10 @@
+{
+  "bundle": {
+    "windows": {
+      "wix": {
+        "language": "zh-CN",
+        "template": "wix/main.wxs"
+      }
+    }
+  }
+}

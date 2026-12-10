@@ -31,6 +31,15 @@ npm run tauri build  # 生成安装包 / exe，产物在 src-tauri/target/releas
 npm run build        # tsc --noEmit + vite build
 ```
 
+中文 MSI 安装包（WiX 模板默认 `Codepage=1252`，正文含中文时 `light.exe` 会报 `LGHT0311`）：
+
+```bash
+npm run tauri build -- --bundles msi --config src-tauri/tauri.wix-zh.json
+```
+
+> `src-tauri/wix/main.wxs` 是 Tauri 官方模板的副本，只把 `Product/@Codepage` 改成 `936`；
+> `src-tauri/tauri.wix-zh.json` 是引用它并把 installer 语言设为 `zh-CN` 的构建配置。
+
 > 图标：`src-tauri/icons/` 已包含 Windows 需要的 png + ico。若要给 macOS 打包，先用
 > `npm run tauri icon src-tauri/icons/source.png` 重新生成整套图标（会补 `.icns`）。
 
