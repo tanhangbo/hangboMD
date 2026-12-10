@@ -70,6 +70,24 @@ struct Manifest {
     resources: Vec<ManifestRes>,
 }
 
+/// 写进 markdown 的路径要避开会破坏链接语法的字符：
+/// 空格、圆括号、尖括号、井号、问号。中文原样保留（GitHub / VS Code / Typora 都认）。
+/// `%` 一律不碰，否则已经写成 `%20` 的路径会被二次编码成 `%2520`。
+fn encode_md_path(path: &str) -> String {
+    path.chars()
+        .flat_map(|c| match c {
+            ' ' => "%20".chars().collect::<Vec<_>>(),
+            '(' => "%28".chars().collect(),
+            ')' => "%29".chars().collect(),
+            '<' => "%3C".chars().collect(),
+            '>' => "%3E".chars().collect(),
+            '#' => "%23".chars().collect(),
+            '?' => "%3F".chars().collect(),
+            other => vec![other],
+        })
+        .collect()
+}
+
 pub fn read_document(app: &tauri::AppHandle, path: &str) -> Result<OpenedDoc, String> {
     let p = Path::new(path);
     let ext = util::lower_ext(path);
@@ -217,11 +235,14 @@ pub fn pack(
         let entry = util::dedupe_entry(&chosen, &used);
         used.push(entry.clone());
 
-        // 正文里的两种自定义协议 → 包内相对路径
-        body = body.replace(&format!("tp-cache://{}", item.cache_name), &entry);
+        // 正文里的两种自定义协议 → 包内相对路径。
+        // 文件名里的空格/括号要转义成 %20 之类，否则普通 Markdown 工具会在空格处截断。
+        // 包内条目名和 manifest 仍用原始文件名，解包后按 URL 解码就能对上。
+        let link = encode_md_path(&entry);
+        body = body.replace(&format!("tp-cache://{}", item.cache_name), &link);
         body = body.replace(
             &format!("tp-attach://{}/{}", item.uuid, item.file_name),
-            &entry,
+            &link,
         );
 
         manifest_res.push(ManifestRes {

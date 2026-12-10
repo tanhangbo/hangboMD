@@ -11,6 +11,7 @@ import {
   htmlSchema,
   toggleLinkCommand,
 } from "@milkdown/kit/preset/commonmark";
+import { escapeImagePaths } from "../lib/markdown";
 import { gfm } from "@milkdown/kit/preset/gfm";
 import { clipboard } from "@milkdown/kit/plugin/clipboard";
 import { cursor } from "@milkdown/kit/plugin/cursor";
@@ -406,9 +407,10 @@ export default function RichEditor(props: Props) {
       // 编辑器是异步创建的：初始化这几百毫秒里 props.content 可能已经变了
       // （典型场景：打开文档时外链图片刚下载完、tp-cache 改写刚回来），
       // 这里补一次同步，否则编辑模式会一直停在外链地址上显示不出来。
-      if (props.content !== lastEmitted) {
-        lastEmitted = props.content;
-        created.action(replaceAll(props.content, true));
+      const initial = escapeImagePaths(props.content);
+      if (initial !== lastEmitted) {
+        lastEmitted = initial;
+        created.action(replaceAll(initial, true));
         void hydrateImages(hostEl, props.tabId);
       }
       const unregister = registerRichEditor(handle);
@@ -453,7 +455,10 @@ export default function RichEditor(props: Props) {
   });
 
   createEffect(() => {
-    const next = props.content;
+    // Milkdown/ProseMirror 的解析器同样会在空格处截断图片地址，
+    // `![](assets/驱动 - ZMQ.png)` 会被当成纯文本。喂进去之前先统一转成 %20，
+    // 用户随后一编辑，编辑器回吐的 markdown 里自然就是 %20 形式。
+    const next = escapeImagePaths(props.content);
     if (!editor || next === lastEmitted) return;
     lastEmitted = next;
     editor.action(replaceAll(next, true));

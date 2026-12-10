@@ -25,6 +25,7 @@ import { extractOutline, type OutlineItem } from "./lib/outline";
 import { clearRemoteError, setRemoteError } from "./lib/remoteStatus";
 import { loadLocalImages, localSrcsOf } from "./lib/localImages";
 import { rewriteImageWidth } from "./lib/markdownImages";
+import { encodeMdPath } from "./lib/markdown";
 import {
   buildPackItems,
   baseName,
@@ -243,8 +244,15 @@ export default function App() {
         resource.kind === "image"
           ? `tp-cache://${cacheName}`
           : `tp-attach://${resource.uuid}/${resource.name}`;
+      // 正文里的资源路径可能带 %20 转义（打包时写过），用编码形式再匹配一次，
+      // 否则 textpack 里带空格的图片会一直停在 assets/ 相对路径上显示不出来
+      const encodedEntry = encodeMdPath(resource.entry);
       content = content.split(`./${resource.entry}`).join(link);
       content = content.split(resource.entry).join(link);
+      if (encodedEntry !== resource.entry) {
+        content = content.split(`./${encodedEntry}`).join(link);
+        content = content.split(encodedEntry).join(link);
+      }
     }
     return { content, layout, names };
   }

@@ -3,6 +3,7 @@
  * 时按文档所在目录解析成绝对路径，读成 blob URL 显示。原始 markdown 一个字都不改。
  */
 import { api, cleanError, isPermissionDenied } from "./ipc";
+import { escapeImagePaths } from "./markdown";
 
 export interface LocalImageInfo {
   path: string;
@@ -72,11 +73,14 @@ export function isLocalSrc(src: string): boolean {
 /** 正文里所有本地图片地址（markdown 语法 + <img src>），去重 */
 export function localSrcsOf(content: string): string[] {
   const out = new Set<string>();
-  for (const match of content.matchAll(/!\[[^\]]*\]\(\s*(<[^>]*>|[^)\s>]+)/g)) {
+  // 路径里的空格先转成 %20 再抽，否则正则会停在第一个空格上，
+  // `assets/驱动 - ZMQ.png` 只抽到 `assets/驱动`，这张图永远不会被请求
+  const escaped = escapeImagePaths(content);
+  for (const match of escaped.matchAll(/!\[[^\]]*\]\(\s*(<[^>]*>|[^)\s>]+)/g)) {
     const src = keyOf(match[1]);
     if (isLocalSrc(src)) out.add(src);
   }
-  for (const match of content.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)) {
+  for (const match of escaped.matchAll(/<img[^>]+src=["']([^"']+)["']/gi)) {
     const src = keyOf(match[1]);
     if (isLocalSrc(src)) out.add(src);
   }

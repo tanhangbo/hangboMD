@@ -83,6 +83,7 @@ hangboMD/
 
 | 版本 | 内容 |
 | --- | --- |
+| 2.3.0 | 图片路径里的空格不再破坏 Markdown：① 渲染前统一转义（`![](assets/驱动 - ZMQ.png)` → `![](assets/驱动%20-%20ZMQ.png)`），只动渲染不动磁盘原文；② 抽图正则先转义再抽，否则会在空格处截断成 `assets/驱动` 导致这张图永远不被请求；③ Milkdown 喂料前同样转义（ProseMirror 解析器也会在空格截断，之前会显示成一行纯文本），用户一旦编辑回吐的 markdown 自然升级为 %20 形式；④ 打包 textpack 时 `assets/文件名` 写进正文用 %20 转义，包内条目名与 manifest 仍保留原始名，解包时按编码形式再匹配一次；⑤ `encodeMdPath()` 统一只转义空格/圆括号/尖括号/井号/问号，中文保留、`%` 绝不二次编码 |
 | 2.2.0 | 字体与缩放：① 设置面板的输入框改成本地草稿驱动（原来 value 直接绑 store，每敲一键 store 回写一次就把光标打回去，macOS 中文输入法下尤其明显，表现为「字体根本改不了」），并给预览/源码字体各加一排快速选择 chips（系统默认 / 苹方 / 宋体 / 思源黑体 / Inter / 楷体，源码侧 等宽默认 / JetBrains Mono / SF Mono）；② 新增字号快捷键 `Ctrl + =` 放大、`Ctrl + -` 缩小、`Ctrl + 0` 复位（step 2px，范围 10–48px；源码视图调 `srcSize`，富文本/双栏调 `prevSize`），keydown 走 capture 阶段并在编辑区里也生效，缩放后状态栏旁弹一行当前字号 |
 | 2.1.0 | macOS 侧六项修复：① 预览/编辑字体、字号、行高改动现在实时生效（Milkdown 原来只在建编辑器那一刻设一次 inline style），设置项改为合并后落盘，一次性迁移的结果会写回 localStorage 且只把 Noto 插回"仍是默认 Inter 栈"的配置，用户自定义字体栈不再被悄悄重置；② 补上 `RunEvent::Opened`（macOS Finder 双击/右键打开文档走这条系统事件，之前只处理命令行参数，故双击没反应），既 emit `open-files` 又塞进 `LaunchFiles` 供冷启动取走；③ 侧栏子文件夹读取失败不再静默成空目录：每个目录独立错误态，"没有访问权限 · 点此重试"或"读取失败 · 点此重试：…"，真正空目录标"空文件夹"；④ 新增 `icons/icon.icns`（从 1024 源图按 icp4…ic10 十一档生成）并并入 `bundle.icon`；⑤ `package-lock.json` 与实际 `package.json` 对齐，`tauri.conf.json` 里残留的 `version: 0.5.0` 改为与 Cargo 一致；⑥ 拖入 `.markdown` 不再当附件插入，打开/另存对话框与侧栏识别一并支持 `.markdown` |
 | 2.0.0 | 图片加载不再卡主线程：`load_local_images` 改为每批 4 张请求（原来一次把所有图 base64 串回传，十几张大图光反序列化就顶住 UI），单张 base64 超 1.5MB 时先让出一帧再 `atob`，`cacheUrl` 加 3 并发闸门并把旧 blob URL 及时 revoke；每批解码完就通知视图，图是分批"长出来"而不是一次性重建整篇 |
