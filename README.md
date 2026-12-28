@@ -56,7 +56,8 @@ hangboMD/
 │   ├── styles.css              # 全部界面样式（含菜单栏 / 工具栏）
 │   ├── components/
 │   │   ├── MenuBar.tsx         # 菜单栏（文件 / 编辑 / 插入 / 视图 / 帮助）
-│   │   ├── Toolbar.tsx         # MarkdownPad 风格图标工具栏（格式/视图/查找/设置）
+│   │   ├── StyleBar.tsx        # 编辑区上方的样式工具栏（段落样式 / 行内 / 列表 / 插入）
+│   │   ├── Toolbar.tsx         # 图标集与按钮原子（StyleBar 复用其中的 icons）
 │   │   ├── Sidebar.tsx         # 双面板：文件夹树（懒加载）+ 文档大纲
 │   │   ├── TabBar.tsx          # 标签栏（30 上限、dirty 圆点）
 │   │   ├── SourceEditor.tsx    # CodeMirror 6 源码视图 + 文档内查找
@@ -92,6 +93,7 @@ hangboMD/
 
 | 版本 | 内容 |
 | --- | --- |
+| 2.4.0 | 样式工具栏 + 两处启动/窗口修正：① 编辑区上方新增常驻样式工具栏（参考 Obsidian 的格式工具条）：段落样式下拉（正文 / 标题 1–6）、加粗 / 斜体 / 删除线 / 行内代码、引用 / 无序 / 有序 / 任务清单 / 缩进、链接 / 图片 / 表格 / 代码块 / 分隔线、撤销 / 重做、查找，按钮按光标处的实际样式高亮（编辑模式读 ProseMirror 状态，源码 / 双栏读 CodeMirror 行首标记与选区两侧符号），窄窗口下横向滚动不换行；② 双击文档冷启动时不再先闪一下「打开文件 / 新建文档」空态：读启动参数期间只铺一块同色底，文件读完才亮相，没有文件才显示空态；③ macOS 双击标题栏要连点两次才最大化：`data-tauri-drag-region` 上的原生拖拽会吃掉第二次点击，改为自己按按下时间判双击（与 dblclick 共用 400ms 去重），并把 macOS 的最大化改成按显示器可用区域直接算尺寸（无边框窗口上原生 `toggleMaximize` 第一次常常不生效），顶边让出 25pt 菜单栏，还原时回到原来的外框 |
 | 2.3.0 | 图片路径里的空格不再破坏 Markdown：① 渲染前统一转义（`![](assets/驱动 - ZMQ.png)` → `![](assets/驱动%20-%20ZMQ.png)`），只动渲染不动磁盘原文；② 抽图正则先转义再抽，否则会在空格处截断成 `assets/驱动` 导致这张图永远不被请求；③ Milkdown 喂料前同样转义（ProseMirror 解析器也会在空格截断，之前会显示成一行纯文本），用户一旦编辑回吐的 markdown 自然升级为 %20 形式；④ 打包 textpack 时 `assets/文件名` 写进正文用 %20 转义，包内条目名与 manifest 仍保留原始名，解包时按编码形式再匹配一次；⑤ `encodeMdPath()` 统一只转义空格/圆括号/尖括号/井号/问号，中文保留、`%` 绝不二次编码 |
 | 2.2.0 | 字体与缩放：① 设置面板的输入框改成本地草稿驱动（原来 value 直接绑 store，每敲一键 store 回写一次就把光标打回去，macOS 中文输入法下尤其明显，表现为「字体根本改不了」），并给预览/源码字体各加一排快速选择 chips（系统默认 / 苹方 / 宋体 / 思源黑体 / Inter / 楷体，源码侧 等宽默认 / JetBrains Mono / SF Mono）；② 新增字号快捷键 `Ctrl + =` 放大、`Ctrl + -` 缩小、`Ctrl + 0` 复位（step 2px，范围 10–48px；源码视图调 `srcSize`，富文本/双栏调 `prevSize`），keydown 走 capture 阶段并在编辑区里也生效，缩放后状态栏旁弹一行当前字号 |
 | 2.1.0 | macOS 侧六项修复：① 预览/编辑字体、字号、行高改动现在实时生效（Milkdown 原来只在建编辑器那一刻设一次 inline style），设置项改为合并后落盘，一次性迁移的结果会写回 localStorage 且只把 Noto 插回"仍是默认 Inter 栈"的配置，用户自定义字体栈不再被悄悄重置；② 补上 `RunEvent::Opened`（macOS Finder 双击/右键打开文档走这条系统事件，之前只处理命令行参数，故双击没反应），既 emit `open-files` 又塞进 `LaunchFiles` 供冷启动取走；③ 侧栏子文件夹读取失败不再静默成空目录：每个目录独立错误态，"没有访问权限 · 点此重试"或"读取失败 · 点此重试：…"，真正空目录标"空文件夹"；④ 新增 `icons/icon.icns`（从 1024 源图按 icp4…ic10 十一档生成）并并入 `bundle.icon`；⑤ `package-lock.json` 与实际 `package.json` 对齐，`tauri.conf.json` 里残留的 `version: 0.5.0` 改为与 Cargo 一致；⑥ 拖入 `.markdown` 不再当附件插入，打开/另存对话框与侧栏识别一并支持 `.markdown` |
@@ -310,7 +312,7 @@ assets/xxx.png     # 图片/附件，按原始文件名存放，重名自动追�
 | 附件语法与只渲染下载链接 | `Preview.tsx::decorateLinks` + `cache_export` |
 | 拖 md/textpack 开标签，拖图片/附件插入 | `App.tsx::handleDroppedPaths` |
 | 菜单栏（Ctrl+N/O/S/Shift+S/W/F） | `MenuBar.tsx` + `App.tsx::runAction` |
-| 图标工具栏（加粗/斜体/代码/引用/H1H2/列表/缩进/链接/图片/表格/分隔线） | `Toolbar.tsx` + `EditorBridge` 的 `wrapSelection`/`linePrefix`/`insertBlock` |
+| 样式工具栏（段落样式 H1–H6/正文、加粗/斜体/删除线/行内代码、引用/无序/有序/任务清单/缩进、链接/图片/表格/代码块/分隔线、撤销重做/查找，按光标处样式高亮） | `StyleBar.tsx` + `lib/formatState.ts`；源码侧 `EditorBridge` 的 `toggleWrap`/`linePrefix`/`clearBlock`/`taskList`/`codeBlock`，编辑模式侧 `RichEditor` 的 `formatState` |
 
 ---
 

@@ -33,6 +33,7 @@ const BLANK_PIXEL =
 import { api } from "../lib/ipc";
 import { normalizeMarkdown } from "../lib/markdownFormat";
 import { registerRichEditor } from "../lib/richBridge";
+import { EMPTY_FORMAT, type FormatState } from "../lib/formatState";
 import type { Settings } from "../stores/app";
 import "@milkdown/kit/prose/view/style/prosemirror.css";
 
@@ -174,20 +175,29 @@ export default function RichEditor(props: Props) {
       }
     },
     wrapCode: () => run((s, d) => void toggleMark(s.schema.marks.inlineCode)(s, d)),
+    toggleStrike: () => run((s, d) => void toggleMark(s.schema.marks.strikethrough)(s, d)),
     makeLink: () => {
       if (!editor) return;
       editor.action(callCommand(toggleLinkCommand.key, { href: "https://" }));
       scheduleEmit();
     },
-    formatBlock: (tag: "blockquote" | "h1" | "h2") => {
+    formatBlock: (tag: "blockquote" | "p" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6") => {
       run((s, d) => {
         if (tag === "blockquote") {
-          const inQuote = s.selection.$from.parent.type.name === "blockquote";
+          // 父节点是段落的容器，要往上找，别只看 $from.parent —— 否则每次点都再套一层引用
+          let inQuote = false;
+          for (let depth = s.selection.$from.depth; depth > 0; depth -= 1) {
+            if (s.selection.$from.node(depth).type.name === "blockquote") inQuote = true;
+          }
           if (inQuote) lift(s, d);
           else wrapIn(s.schema.nodes.blockquote)(s, d);
           return;
         }
-        const level = tag === "h1" ? 1 : 2;
+        if (tag === "p") {
+          setBlockType(s.schema.nodes.paragraph)(s, d);
+          return;
+        }
+        const level = Number(tag.slice(1)) || 1;
         setBlockType(s.schema.nodes.heading, { level })(s, d);
       });
     },
@@ -226,6 +236,96 @@ export default function RichEditor(props: Props) {
       editor.action(insert(md));
       scheduleEmit();
       window.setTimeout(() => void hydrateImages(hostEl, props.tabId), 150);
+    },
+    toggleTask: () => {
+      run((s, d, view) => {
+        const itemType = s.schema.nodes.list_item;
+        const bullet = s.schema.nodes.bullet_list;
+        const $from = s.selection.$from;
+        let found: { pos: number; node: any } | null = null;
+        for (let depth = $from.depth; depth > 0; depth -= 1) {
+          const node = $from.node(depth);
+          if (node.type === itemType) {
+            found = { pos: $from.before(depth), node };
+            break;
+          }
+        }
+        if (found) {
+          // 已经在列表里：无勾选框 → 未勾选 → 已勾选 → 无勾选框
+          const checked = found.node.attrs.checked;
+          const next = checked === null || checked === undefined ? false : checked ? null : true;
+          view.dispatch(s.tr.setNodeMarkup(found.pos, undefined, { ...found.node.attrs, checked: next }));
+          return;
+        }
+        wrapInList(bullet)(s, d);
+        // 刚包出来的列表项补上勾选框
+        const after = view.state;
+        const ranges: { pos: number; node: any }[] = [];
+        after.doc.nodesBetween(after.selection.from, after.selection.to, (node: any, pos: number) => {
+          if (node.type === itemType) ranges.push({ pos, node });
+          return true;
+        });
+        if (ranges.length === 0) return;
+        let tr = after.tr;
+        for (const range of ranges) {
+          tr = tr.setNodeMarkup(range.pos, undefined, { ...range.node.attrs, checked: false });
+        }
+        view.dispatch(tr);
+      });
+    },
+    codeBlock: () => {
+      // 直接把当前块变成代码块：比插入 ``` 围栏稳，光标在列表 / 引用里也不会套错层级
+      run((s, d) => setBlockType(s.schema.nodes.code_block)(s, d));
+    },
+    formatState: (): FormatState => {
+      if (!editor) return EMPTY_FORMAT;
+      const read = editor.action((ctx) => {
+        const view = ctx.get(editorViewCtx);
+        const s = view.state;
+        const { from, to } = s.selection;
+        // Ctrl+A 选全文档时 ProseMirror 给的是 AllSelection（from=0、$from 落在 doc 上），
+        // 统一解析成「选区起点所在的最内层文本块」，块级样式才不会读成正文
+        const $from = s.doc.resolve(Math.min(Math.max(from, 1), s.doc.content.size));
+        const parent = $from.parent;
+        const state: FormatState = {
+          heading: parent.type.name === "heading" ? Number(parent.attrs.level) || 0 : 0,
+          quote: false,
+          ul: false,
+          ol: false,
+          task: false,
+          bold: false,
+          italic: false,
+          strike: false,
+          code: false,
+          link: false,
+          codeBlock: parent.type.name === "code_block",
+        };
+        for (let depth = $from.depth; depth > 0; depth -= 1) {
+          const node = $from.node(depth);
+          if (node.type.name === "blockquote") state.quote = true;
+          if (node.type.name === "bullet_list") state.ul = true;
+          if (node.type.name === "ordered_list") state.ol = true;
+          if (node.type.name === "list_item" && node.attrs.checked !== null && node.attrs.checked !== undefined) {
+            state.task = true;
+          }
+        }
+        const marks = s.storedMarks ?? $from.marks();
+        // 有选区时看整段是否都带这个标记（光标附近的 marks() 在边界上不可靠），
+        // 空选区才看光标 / storedMarks
+        const has = (name: string) => {
+          const type = s.schema.marks[name];
+          if (!type) return false;
+          if (from !== to) return s.doc.rangeHasMark(from, to, type);
+          return marks.some((mark: any) => mark.type.name === name);
+        };
+        state.bold = has("strong");
+        state.italic = has("emphasis");
+        state.strike = has("strikethrough");
+        state.code = has("inlineCode");
+        state.link = has("link");
+        return state;
+      });
+      return read || EMPTY_FORMAT;
     },
     insertImage: (src: string) => {
       if (!editor) return;

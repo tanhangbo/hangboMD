@@ -97,6 +97,41 @@ export default function TitleBar(props: Props) {
 
   const active = () => props.tabs.find((tab) => tab.id === props.activeId) ?? null;
 
+  /**
+   * 双击标题栏最大化。
+   * 不依赖 DOM 的 dblclick：带 data-tauri-drag-region 的区域上，
+   * mousedown 会进入原生拖拽循环，第二下点击常被吃掉，dblclick 就永远不来
+   * （macOS 上表现成「双击两次才最大化」）。这里自己按按下时间判断双击，
+   * 并且用一个时间戳去重，mouseup 产生的 dblclick 不会和它互相抵消。
+   */
+  let lastZoom = 0;
+  function zoomToggle() {
+    const now = Date.now();
+    if (now - lastZoom < 400) return;
+    lastZoom = now;
+    void winToggleMaximize();
+  }
+
+  let lastDown = 0;
+  let lastDownX = 0;
+  let lastDownY = 0;
+
+  /** 标题栏空白处的 mousedown：单击交给系统拖窗口，双击改成最大化 */
+  function onTitleDown(event: MouseEvent) {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest("button, .tl-tab, .tb-pop, .menu-panel, .ctx-menu, .tabs-pop")) return;
+    const now = Date.now();
+    const near = Math.abs(event.clientX - lastDownX) < 6 && Math.abs(event.clientY - lastDownY) < 6;
+    const isDouble = event.detail >= 2 || (near && now - lastDown < 400);
+    lastDown = now;
+    lastDownX = event.clientX;
+    lastDownY = event.clientY;
+    if (!isDouble) return;
+    event.preventDefault();
+    zoomToggle();
+  }
+
   function titleOf(tab: TabState | null): string {
     if (!tab) return "欢迎使用 hangboMD";
     if (tab.path) return baseName(tab.path);
@@ -127,7 +162,7 @@ export default function TitleBar(props: Props) {
   };
 
   return (
-    <div class="titlebar" data-tauri-drag-region>
+    <div class="titlebar" data-tauri-drag-region onMouseDown={onTitleDown}>
       {/* 左：侧栏开关 + 主菜单 */}
       <div class="tb-nav">
         <button
@@ -299,7 +334,7 @@ export default function TitleBar(props: Props) {
         class="tb-drag"
         data-tauri-drag-region
         title="拖动可移动窗口，双击最大化"
-        onDblClick={() => void winToggleMaximize()}
+        onDblClick={zoomToggle}
       />
 
       <div class="win-ctl">

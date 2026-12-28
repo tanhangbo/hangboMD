@@ -16,6 +16,7 @@ import CachePanel from "./components/CachePanel";
 import { type MenuGroup } from "./components/MenuBar";
 import TitleBar from "./components/TitleBar";
 import SplitView from "./components/SplitView";
+import StyleBar from "./components/StyleBar";
 import type { SidebarPanel } from "./components/Sidebar";
 import type { ThemeId } from "./stores/app";
 
@@ -23,6 +24,7 @@ import { api, cleanError, isPermissionDenied, type CacheEntry, type OpenedDoc } 
 import { bridge } from "./lib/bridge";
 import { extractOutline, type OutlineItem } from "./lib/outline";
 import { clearRemoteError, setRemoteError } from "./lib/remoteStatus";
+import { EMPTY_FORMAT, type FormatState } from "./lib/formatState";
 import { loadLocalImages, localSrcsOf } from "./lib/localImages";
 import { rewriteImageWidth } from "./lib/markdownImages";
 import { encodeMdPath } from "./lib/markdown";
@@ -78,6 +80,9 @@ function buildMenus(
       { id: "fmt.bold", label: "加粗", shortcut: "Ctrl+B" },
       { id: "fmt.italic", label: "斜体", shortcut: "Ctrl+I" },
       { id: "fmt.code", label: "行内代码" },
+      { id: "fmt.codeblock", label: "代码块" },
+      { id: "fmt.strike", label: "删除线" },
+      { id: "fmt.task", label: "任务清单" },
       { id: "fmt.quote", label: "引用" },
       { id: "fmt.h1", label: "一级标题" },
       { id: "fmt.h2", label: "二级标题" },
@@ -179,6 +184,10 @@ export default function App() {
   const [dirTick, setDirTick] = createSignal(0);
   const [showCache, setShowCache] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
+  // 开机相位：启动参数里的文件还没读完时，别先闪一下「打开文件 / 新建文档」空态
+  const [booting, setBooting] = createSignal(true);
+  // 样式工具栏的高亮状态：选区 / 光标一动就重读一次
+  const [fmtVersion, setFmtVersion] = createSignal(0);
 
   const active = () => state.tabs.find((tab) => tab.id === state.activeId) ?? null;
   const isDark = () => state.settings.theme === "dark";
@@ -923,47 +932,57 @@ export default function App() {
 
   onMount(() => {
     void (async () => {
-      const unlistenChange = await listen<string>("doc-extern-changed", async (event) => {
-        const path = event.payload;
-        const tab = state.tabs.find((item) => item.path === path);
-        if (!tab) return;
-        if (pendingChange.has(path)) return;
-        pendingChange.add(path);
-        window.setTimeout(() => pendingChange.delete(path), 1000);
+      // 事件监听在浏览器演示壳里会直接 reject，单独包一层：
+      // 别让「没有 Tauri 内核」把后面的开机流程一起打断。
+      try {
+        // 已有窗口时的第二次双击：单实例插件把路径送过来。
+        // 先挂事件再取启动参数，两者之间的间隙不会漏掉路径（重复的 openPath 自己会去重）。
+        const unlistenOpen = await listen<string[]>("open-files", async (event) => {
+          for (const path of event.payload ?? []) await openPath(path);
+        });
+        cleanups.push(unlistenOpen);
 
-        const picked = await ask(
-          "文件已被外部修改",
-          `「${tab.path ? baseName(tab.path) : "文档"}」在磁盘上发生了变化。重载会丢弃当前未保存的修改。`,
-          [
-            { label: "忽略", value: "ignore" },
-            { label: "重载", value: "reload", danger: true },
-          ],
-        );
-        if (picked !== "reload") return;
-        await reloadTab(tab.id);
-      });
-      cleanups.push(unlistenChange);
+        const unlistenChange = await listen<string>("doc-extern-changed", async (event) => {
+          const path = event.payload;
+          const tab = state.tabs.find((item) => item.path === path);
+          if (!tab) return;
+          if (pendingChange.has(path)) return;
+          pendingChange.add(path);
+          window.setTimeout(() => pendingChange.delete(path), 1000);
 
-      const unlistenDrop = await getCurrentWebview().onDragDropEvent((event) => {
-        if (event.payload.type === "drop") {
-          void handleDroppedPaths(event.payload.paths);
-        }
-      });
-      cleanups.push(unlistenDrop);
+          const picked = await ask(
+            "文件已被外部修改",
+            `「${tab.path ? baseName(tab.path) : "文档"}」在磁盘上发生了变化。重载会丢弃当前未保存的修改。`,
+            [
+              { label: "忽略", value: "ignore" },
+              { label: "重载", value: "reload", danger: true },
+            ],
+          );
+          if (picked !== "reload") return;
+          await reloadTab(tab.id);
+        });
+        cleanups.push(unlistenChange);
 
-      // 双击 .md / .textpack 打开的第一个实例：启动参数里的文件
+        const unlistenDrop = await getCurrentWebview().onDragDropEvent((event) => {
+          if (event.payload.type === "drop") {
+            void handleDroppedPaths(event.payload.paths);
+          }
+        });
+        cleanups.push(unlistenDrop);
+      } catch {
+        /* 非 Tauri 环境（浏览器演示壳）：没有窗口事件可用 */
+      }
+
+      // 双击 .md / .textpack 打开的第一个实例：启动参数里的文件。
+      // 读完再解除「开机相位」，界面不会先闪一下空态。
       try {
         const files = await api.takeLaunchFiles();
         for (const path of files) await openPath(path);
       } catch {
         /* 浏览器演示壳没有这个命令 */
+      } finally {
+        setBooting(false);
       }
-
-      // 已有窗口时的第二次双击：单实例插件把路径送过来
-      const unlistenOpen = await listen<string[]>("open-files", async (event) => {
-        for (const path of event.payload ?? []) await openPath(path);
-      });
-      cleanups.push(unlistenOpen);
     })();
 
     // Windows/WebView2 下，按下后轻微移动会启动 DOM 原生拖拽（拖文本/拖图片），
@@ -974,6 +993,17 @@ export default function App() {
     };
     window.addEventListener("dragstart", onDragStart, true);
     cleanups.push(() => window.removeEventListener("dragstart", onDragStart, true));
+
+    // 工具栏高亮：选区和光标位置耦合在编辑器内部，这里只在文档级"可能变了"时重读
+    const bumpFormat = () => setFmtVersion((value) => value + 1);
+    document.addEventListener("selectionchange", bumpFormat);
+    window.addEventListener("keyup", bumpFormat);
+    window.addEventListener("mouseup", bumpFormat);
+    cleanups.push(() => {
+      document.removeEventListener("selectionchange", bumpFormat);
+      window.removeEventListener("keyup", bumpFormat);
+      window.removeEventListener("mouseup", bumpFormat);
+    });
 
     const interval = window.setInterval(() => void autoSaveTick(), 1000);
     cleanups.push(() => window.clearInterval(interval));
@@ -1063,6 +1093,27 @@ export default function App() {
   });
 
   // ── 视图操作 ──────────────────────────────────────────────────────
+
+  /** 当前视图下光标处的样式；编辑模式问 Milkdown，源码 / 双栏问 CodeMirror */
+  function readFormat(): FormatState {
+    fmtVersion();
+    const tab = active();
+    if (!tab) return EMPTY_FORMAT;
+    let result = EMPTY_FORMAT;
+    if (tab.view === "rich") {
+      const rich = richEditor();
+      result = rich ? rich.formatState() : EMPTY_FORMAT;
+    } else {
+      result = bridge.formatState();
+    }
+    return result;
+  }
+
+  /** 工具栏动作：执行完顺手重读一次高亮状态（不依赖 mouseup / selectionchange 的时机） */
+  function barAction(id: string) {
+    runAction(id);
+    setFmtVersion((value) => value + 1);
+  }
 
   /** 格式动作：源码 / 双栏交给 CodeMirror，预览编辑交给 Milkdown */
   function format(sourceFn: () => void, richFn: (rich: NonNullable<ReturnType<typeof richEditor>>) => void) {
@@ -1213,20 +1264,38 @@ export default function App() {
         break;
       case "fmt.bold":
         format(
-          () => bridge.wrapSelection("**", "**"),
+          () => bridge.toggleWrap("**"),
           (rich) => rich.exec("bold"),
         );
         break;
       case "fmt.italic":
         format(
-          () => bridge.wrapSelection("*", "*"),
+          () => bridge.toggleWrap("*"),
           (rich) => rich.exec("italic"),
+        );
+        break;
+      case "fmt.strike":
+        format(
+          () => bridge.toggleWrap("~~"),
+          (rich) => rich.toggleStrike(),
         );
         break;
       case "fmt.code":
         format(
-          () => bridge.wrapSelection("`", "`"),
+          () => bridge.toggleWrap("`"),
           (rich) => rich.wrapCode(),
+        );
+        break;
+      case "fmt.codeblock":
+        format(
+          () => bridge.codeBlock(),
+          (rich) => rich.codeBlock(),
+        );
+        break;
+      case "fmt.task":
+        format(
+          () => bridge.taskList(),
+          (rich) => rich.toggleTask(),
         );
         break;
       case "fmt.quote":
@@ -1236,15 +1305,24 @@ export default function App() {
         );
         break;
       case "fmt.h1":
+      case "fmt.h2":
+      case "fmt.h3":
+      case "fmt.h4":
+      case "fmt.h5":
+      case "fmt.h6": {
+        const level = Number(id.split(".")[1].slice(1)) || 1;
+        const tags = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+        const tag = tags[Math.min(6, Math.max(1, level)) - 1];
         format(
-          () => bridge.linePrefix("# "),
-          (rich) => rich.formatBlock("h1"),
+          () => bridge.linePrefix("#".repeat(level) + " "),
+          (rich) => rich.formatBlock(tag),
         );
         break;
-      case "fmt.h2":
+      }
+      case "fmt.p":
         format(
-          () => bridge.linePrefix("## "),
-          (rich) => rich.formatBlock("h2"),
+          () => bridge.clearBlock(),
+          (rich) => rich.formatBlock("p"),
         );
         break;
       case "fmt.ul":
@@ -1542,27 +1620,32 @@ export default function App() {
       </Show>
 
       <main class="main">
+        <Show when={active()}>
+          <StyleBar format={readFormat} onAction={barAction} />
+        </Show>
         <div class="editor-area">
           <Show
             when={active()}
             fallback={
-              <div class="welcome">
-                <div class="welcome-title">
-                  hangboMD <span class="welcome-version">v{APP_VERSION}</span>
+              <Show when={!booting()} fallback={<div class="welcome welcome-boot" />}>
+                <div class="welcome">
+                  <div class="welcome-title">
+                    hangboMD <span class="welcome-version">v{APP_VERSION}</span>
+                  </div>
+                  <div class="welcome-sub">轻量本地 Markdown 编辑器 · 支持 .md 与 .textpack</div>
+                  <div class="welcome-actions">
+                    <button class="btn primary" onClick={() => void pickFile()}>
+                      打开文件
+                    </button>
+                    <button class="btn" onClick={newTab}>
+                      新建文档
+                    </button>
+                  </div>
+                  <div class="welcome-hint">
+                    拖入 .md / .textpack 会在新标签打开；拖入图片会插入到当前文档。
+                  </div>
                 </div>
-                <div class="welcome-sub">轻量本地 Markdown 编辑器 · 支持 .md 与 .textpack</div>
-                <div class="welcome-actions">
-                  <button class="btn primary" onClick={() => void pickFile()}>
-                    打开文件
-                  </button>
-                  <button class="btn" onClick={newTab}>
-                    新建文档
-                  </button>
-                </div>
-                <div class="welcome-hint">
-                  拖入 .md / .textpack 会在新标签打开；拖入图片会插入到当前文档。
-                </div>
-              </div>
+              </Show>
             }
           >
             {(tab) => (

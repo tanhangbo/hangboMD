@@ -86,11 +86,34 @@ export const icons: Record<string, JSX.Element> = {
   ),
   bold: glyph("B", 12, { weight: 700 }),
   italic: glyph("I", 12, { italic: true, family: "Georgia, 'Times New Roman', serif" }),
+  strike: (
+    <svg class="tb-icon" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor">
+      <path d="M3.6 8h8.8" stroke-width="1.4" stroke-linecap="round" />
+      <path d="M10.6 5.3a3 3 0 0 0-2.5-1.1C6.5 4.2 5.4 5 5.4 6.1c0 .7.4 1.2 1 1.6" stroke-width="1.4" stroke-linecap="round" />
+      <path d="M5.4 10.3a3.2 3.2 0 0 0 2.7 1.4c1.7 0 2.8-.8 2.8-2 0-.6-.3-1-.8-1.4" stroke-width="1.4" stroke-linecap="round" />
+    </svg>
+  ),
+  task: I(
+    1.3,
+    <>
+      <rect x="2.2" y="3.6" width="5.2" height="5.2" rx="1.2" />
+      <path d="m3.6 6.2 1 1 1.6-2" />
+      <path d="M9.8 5.1h4M9.8 10.9h4" />
+    </>,
+  ),
   code: I(
     1.35,
     <>
       <path d="M5.7 4.3 2.6 8l3.1 3.7" />
       <path d="M10.3 4.3 13.4 8l-3.1 3.7" />
+    </>,
+  ),
+  codeblock: I(
+    1.3,
+    <>
+      <rect x="2.1" y="2.8" width="11.8" height="10.4" rx="1.6" />
+      <path d="M2.1 5.6h11.8" opacity=".55" />
+      <path d="m6.4 8.2-1.5 1.6 1.5 1.6M9.6 8.2l1.5 1.6-1.5 1.6" />
     </>,
   ),
   quote: glyph("”", 15, { family: "Georgia, 'Times New Roman', serif", y: 12.4 }),

@@ -4717,3 +4717,95 @@ img, a { -webkit-user-drag: none; }
   border-color: var(--border-strong);
   background: var(--c-hover, #f1f1ef);
 }
+
+
+/* ═══════════ 样式工具栏（2.4.0） ═══════════ */
+
+/* 编辑区上方常驻一条格式工具条：改样式不用再翻「编辑」菜单 */
+.stylebar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 8px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  background: var(--c-shell-soft);
+  border-bottom: 1px solid var(--c-hairline);
+  user-select: none;
+  scrollbar-width: none;
+}
+
+.stylebar::-webkit-scrollbar { height: 0; }
+
+.sb-grp {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 0 0 auto;
+}
+
+.sb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--c-text-dim);
+  cursor: pointer;
+  transition: background 100ms ease, color 100ms ease;
+}
+
+.sb-btn:hover:not(:disabled) { background: var(--c-hover); color: var(--c-text); }
+.sb-btn:active:not(:disabled) { background: var(--c-press); }
+.sb-btn.on { background: var(--c-accent-soft); color: var(--c-accent-text); }
+.sb-btn:disabled { opacity: 0.45; cursor: default; }
+.sb-btn .tb-icon { width: 16px; height: 16px; }
+
+.sb-sep {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 17px;
+  margin: 0 5px;
+  background: var(--c-hairline);
+}
+
+.sb-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.sb-select {
+  height: 27px;
+  padding: 0 22px 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--c-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+}
+
+.sb-select:hover { background: var(--c-hover); }
+.sb-select:focus-visible { outline: 2px solid var(--c-accent-soft); }
+.sb-select option { background: var(--c-pop); color: var(--c-text); }
+
+.sb-caret {
+  position: absolute;
+  right: 7px;
+  font-size: 9px;
+  color: var(--c-faint);
+  pointer-events: none;
+}
+
+/* 开机读启动参数期间的空态占位：只是一块和纸面同色的底，别闪出按钮 */
+.welcome-boot { pointer-events: none; }

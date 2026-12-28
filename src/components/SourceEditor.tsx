@@ -27,6 +27,7 @@ import { tags as t } from "@lezer/highlight";
 import { SearchCursor } from "@codemirror/search";
 import { searchHighlight, setSearchMatches, type MatchRange } from "../editor/search";
 import { bridge } from "../lib/bridge";
+import { EMPTY_FORMAT, type FormatState } from "../lib/formatState";
 
 interface Props {
   tabId: string;
@@ -221,23 +222,33 @@ export default function SourceEditor(props: Props) {
     const selection = view.state.selection.main;
     const first = doc.lineAt(selection.from).number;
     const last = doc.lineAt(selection.to).number;
+    // 前缀 → 用来判断「这一行已经是这种块了」的正则；标题不分级别，统一切换
     const kinds: Record<string, RegExp> = {
-      "# ": /^#\s+/,
+      "# ": /^#{1,6}\s+/,
       "## ": /^#{1,6}\s+/,
+      "### ": /^#{1,6}\s+/,
+      "#### ": /^#{1,6}\s+/,
+      "##### ": /^#{1,6}\s+/,
+      "###### ": /^#{1,6}\s+/,
       "> ": /^>\s+/,
       "- ": /^[-*+]\s+/,
-      "1. ": /^\d+\.\s+/,
+      "1. ": /^\d+[.)]\s+/,
     };
-    // 标题用统一种类判断，列表/引用按种类判断
+    const isHeading = prefix.startsWith("#");
     const test = kinds[prefix] ?? new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`);
     const lines = [];
     for (let number = first; number <= last; number += 1) lines.push(doc.line(number));
     const allPrefixed = lines.every((line) => test.test(line.text));
     const changes = lines.map((line) => {
-      const stripped =
-        prefix === "# "
-          ? line.text.replace(/^#{1,6}\s+/, "")
-          : line.text.replace(kinds[prefix] ?? test, "");
+      const stripped = isHeading
+        ? line.text.replace(/^#{1,6}\s+/, "")
+        : prefix === "> "
+          ? line.text.replace(/^>\s+/, "")
+          : prefix === "- "
+            ? line.text.replace(/^[-*+]\s+/, "")
+            : prefix === "1. "
+              ? line.text.replace(/^\d+[.)]\s+/, "")
+              : line.text.replace(test, "");
       return {
         from: line.from,
         to: line.to,
@@ -249,6 +260,132 @@ export default function SourceEditor(props: Props) {
       selection: { anchor: view.state.selection.main.anchor, head: view.state.selection.main.head },
     });
     view.focus();
+  }
+
+  /** 去掉选中行开头的标题 / 引用 / 列表标记，回到正文 */
+  function clearBlock() {
+    if (!view) return;
+    const doc = view.state.doc;
+    const selection = view.state.selection.main;
+    const first = doc.lineAt(selection.from).number;
+    const last = doc.lineAt(selection.to).number;
+    const strip = /^(\s*)(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/;
+    const changes = [];
+    for (let number = first; number <= last; number += 1) {
+      const line = doc.line(number);
+      const cut = line.text.match(strip)?.[0].length ?? 0;
+      if (cut > 0) changes.push({ from: line.from, to: line.from + cut, insert: "" });
+    }
+    if (changes.length > 0) view.dispatch({ changes });
+    view.focus();
+  }
+
+  /** 选中行切换任务清单 */
+  function taskList() {
+    if (!view) return;
+    const doc = view.state.doc;
+    const selection = view.state.selection.main;
+    const first = doc.lineAt(selection.from).number;
+    const last = doc.lineAt(selection.to).number;
+    const taskRe = /^(\s*)[-*+]\s+\[[ xX]\]\s+/;
+    const blockRe = /^(\s*)(?:#{1,6}\s+|>\s*|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/;
+    const lines = [];
+    for (let number = first; number <= last; number += 1) lines.push(doc.line(number));
+    const allTask = lines.every((line) => taskRe.test(line.text));
+    const changes = lines.map((line) => {
+      if (allTask) {
+        const cut = line.text.match(taskRe)?.[0].length ?? 0;
+        return { from: line.from, to: line.from + cut, insert: "" };
+      }
+      const indent = line.text.match(blockRe)?.[1] ?? "";
+      const body = line.text.replace(blockRe, "$1");
+      return { from: line.from, to: line.to, insert: `${indent}- [ ] ${body.slice(indent.length)}` };
+    });
+    view.dispatch({ changes });
+    view.focus();
+  }
+
+  /** 选区包成代码块；没选区就把当前行整行变成代码块，光标落在围栏里 */
+  function codeBlock() {
+    if (!view) return;
+    const doc = view.state.doc;
+    const selection = view.state.selection.main;
+    if (selection.from !== selection.to) {
+      const inner = doc.sliceString(selection.from, selection.to);
+      const text = `\`\`\`\n${inner}\n\`\`\``;
+      const anchor = selection.from + text.indexOf("\n") + 1;
+      view.dispatch({
+        changes: { from: selection.from, to: selection.to, insert: text },
+        selection: { anchor, head: anchor },
+        scrollIntoView: true,
+      });
+      view.focus();
+      return;
+    }
+    const line = doc.lineAt(selection.from);
+    const body = line.text.trim();
+    const text = body ? `\`\`\`\n${line.text}\n\`\`\`` : "```\n\n```";
+    const anchor = line.from + (body ? 4 + line.text.length : 4);
+    view.dispatch({
+      changes: { from: line.from, to: line.to, insert: text },
+      selection: { anchor, head: anchor },
+      scrollIntoView: true,
+    });
+    view.focus();
+  }
+
+  /** 包 / 取消包一对行内标记：已经包着就拆掉，否则包上 */
+  function toggleWrap(mark: string) {
+    if (!view) return;
+    const doc = view.state.doc;
+    const selection = view.state.selection.main;
+    const from = selection.from;
+    const to = selection.to;
+    const inner = doc.sliceString(from, to);
+    const before = doc.sliceString(Math.max(0, from - mark.length), from);
+    const after = doc.sliceString(to, Math.min(doc.length, to + mark.length));
+    if (before === mark && after === mark && from - mark.length >= 0) {
+      view.dispatch({
+        changes: [
+          { from: from - mark.length, to: from, insert: "" },
+          { from: to, to: to + mark.length, insert: "" },
+        ],
+        selection: { anchor: from - mark.length, head: to - mark.length },
+      });
+    } else {
+      view.dispatch({
+        changes: { from, to, insert: mark + inner + mark },
+        selection: { anchor: from + mark.length, head: to + mark.length },
+        scrollIntoView: true,
+      });
+    }
+    view.focus();
+  }
+
+  /** 光标所在行的块级样式 + 选区两侧的行内标记，给工具栏做高亮 */
+  function readFormatState(): FormatState {
+    if (!view) return EMPTY_FORMAT;
+    const doc = view.state.doc;
+    const selection = view.state.selection.main;
+    const text = doc.lineAt(selection.from).text;
+    const task = /^\s*[-*+]\s+\[[ xX]\]\s/.test(text);
+    const before = doc.sliceString(Math.max(0, selection.from - 4), selection.from);
+    const after = doc.sliceString(selection.to, Math.min(doc.length, selection.to + 4));
+    const wrapped = (mark: string) => before.endsWith(mark) && after.startsWith(mark);
+    const bold = wrapped("**");
+    return {
+      heading: text.match(/^\s*(#{1,6})\s+/)?.[1].length ?? 0,
+      quote: /^\s*>\s?/.test(text),
+      ul: !task && /^\s*[-*+]\s/.test(text),
+      ol: /^\s*\d+[.)]\s/.test(text),
+      task,
+      bold,
+      italic: !bold && wrapped("*"),
+      strike: wrapped("~~"),
+      code: wrapped("`") && !wrapped("``"),
+      link: /\]$/.test(before) && /^\(/.test(after),
+      codeBlock: /^\s*(```|~~~)/.test(text),
+    };
   }
 
   function insertBlock(text: string) {
@@ -303,14 +440,14 @@ export default function SourceEditor(props: Props) {
             {
               key: "Mod-b",
               run: () => {
-                wrapSelection("**", "**");
+                toggleWrap("**");
                 return true;
               },
             },
             {
               key: "Mod-i",
               run: () => {
-                wrapSelection("*", "*");
+                toggleWrap("*");
                 return true;
               },
             },
@@ -356,7 +493,11 @@ export default function SourceEditor(props: Props) {
       view.focus();
     };
     bridge.wrapSelection = wrapSelection;
+    bridge.toggleWrap = toggleWrap;
     bridge.linePrefix = applyLinePrefix;
+    bridge.clearBlock = clearBlock;
+    bridge.taskList = taskList;
+    bridge.codeBlock = codeBlock;
     bridge.insertBlock = insertBlock;
     bridge.undo = () => {
       if (view) historyUndo(view);
@@ -390,6 +531,7 @@ export default function SourceEditor(props: Props) {
     };
     bridge.focus = () => view?.focus();
     bridge.openSearch = openSearch;
+    bridge.formatState = readFormatState;
     bridge.jumpToLine = (line: number) => {
       if (!view) return;
       const doc = view.state.doc;
